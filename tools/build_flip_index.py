@@ -219,6 +219,11 @@ PAGE = r'''<!DOCTYPE html>
   }
   .nav:hover { background: rgba(40, 28, 16, .75); }
   .nav.off { opacity: 0; pointer-events: none; }
+  /* 声音开关(同书页面 #mute 的图形,配色随册子) */
+  #mute { display: flex; align-items: center; justify-content: center; }
+  #mute svg { width: 18px; height: 18px; display: block; }
+  /* hidden 属性在 SVG 上不触发 UA 样式,且会被上一条 display:block 盖掉 */
+  #mute svg[hidden] { display: none; }
   /* 页点 */
   #dots {
     min-width: 84px; text-align: center; pointer-events: none;
@@ -243,6 +248,7 @@ PAGE = r'''<!DOCTYPE html>
     :root { --pw: min(46vw, 58vh); }
     .navbar { gap: 8px; }
     .nav { width: 36px; height: 36px; font-size: 17px; line-height: 34px; }
+    #mute svg { width: 16px; height: 16px; }
     #dots { min-width: 60px; }
     #seal { display: none; }
   }
@@ -255,6 +261,10 @@ PAGE = r'''<!DOCTYPE html>
   <button class="nav" id="prev">‹</button>
   <div id="dots"></div>
   <button class="nav" id="next">›</button>
+  <button class="nav" id="mute" aria-label="静音" aria-pressed="false">
+    <svg id="ico-snd" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+    <svg id="ico-mute" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
 </div>
 <div id="fade"></div>
 <div id="seal">藏书 · 立体书室</div>
@@ -264,6 +274,110 @@ PAGE = r'''<!DOCTYPE html>
 const BOOKS = __BOOKS__;
 const COVERS = __COVERS__;
 const N = BOOKS.length + 1;   // 纸0(封面|书0) + 中间纸(书i|书2i) + 末纸(封底|—)
+
+/* ---------- 声音:WebAudio 实时合成,不加载任何音频文件(离线可用) ----------
+   翻页 rustle() 与小书引擎 engine.js 的 rustle() 同一条配方;
+   底噪是合成出来的"图书馆":远处空调低频 + 极轻空气嘶声 + 偶发远处翻书。
+   浏览器自动播放策略:AudioContext 必须在用户手势里创建,故首次手势时 init()。 */
+const SFX = (function () {
+  var ctx = null, master = null, bus = null, noiseBuf = null;
+  var bedTimer = null;
+  var muted = false;
+  try { muted = localStorage.getItem('fsMuted') === '1'; } catch (e) { }
+
+  function init() {
+    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ctx = new AC(); } catch (e) { return; }
+    var comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 4;
+    master = ctx.createGain(); master.gain.value = muted ? 0 : .85;
+    bus = ctx.createGain();
+    bus.connect(master); master.connect(comp); comp.connect(ctx.destination);
+    var len = ctx.sampleRate * 2;
+    noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = noiseBuf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    startBed();
+  }
+  function env(g, t, a, peak, dur, rel) {
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + a);
+    g.gain.exponentialRampToValueAtTime(.0001, t + dur + rel);
+  }
+  // 一小段滤波噪声(带通扫频 = 摩擦的方向感)
+  function noise(o) {
+    if (!ctx) return;
+    var t = ctx.currentTime + (o.delay || 0);
+    var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    var f = ctx.createBiquadFilter(); f.type = o.type || 'bandpass';
+    f.frequency.setValueAtTime(o.f || 1000, t);
+    if (o.f2) f.frequency.exponentialRampToValueAtTime(o.f2, t + (o.glide || o.dur || .2));
+    f.Q.value = o.q == null ? 1 : o.q;
+    var g = ctx.createGain();
+    env(g, t, o.a || .003, o.vol == null ? .2 : o.vol, o.dur || .1, o.rel || .05);
+    src.connect(f); f.connect(g); g.connect(o.dest || bus);
+    src.start(t, Math.random() * 1.5);
+    src.stop(t + (o.dur || .1) + (o.rel || .05) + .05);
+  }
+  // 翻页 = 纸面摩擦(3200→1200Hz 带通扫频) + 尾音纸张回弹(高频短促)
+  // k 只改音量:合上的封面更重(1.25),内页 1
+  function rustle(k) {
+    k = k == null ? 1 : k;
+    noise({ type: 'bandpass', f: 3200, f2: 1200, dur: .35, vol: .14 * k, q: .8 });
+    noise({ type: 'highpass', f: 5000, dur: .12, vol: .05 * k, delay: .2 });
+  }
+  // 常驻底噪层:循环噪声 → 滤波 → 固定增益(永不停止,静音走 master)
+  function layer(type, f, q, vol, lfo, lfoDepth) {
+    var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    var flt = ctx.createBiquadFilter(); flt.type = type; flt.frequency.value = f; flt.Q.value = q;
+    var g = ctx.createGain(); g.gain.value = vol;
+    src.connect(flt); flt.connect(g); g.connect(bus); src.start();
+    if (lfo) {   // 缓慢起伏 = 远处空调/通风的呼吸,避免死板的电流声
+      var osc = ctx.createOscillator(); osc.frequency.value = lfo;
+      var lg = ctx.createGain(); lg.gain.value = lfoDepth || 60;
+      osc.connect(lg); lg.connect(flt.frequency); osc.start();
+    }
+  }
+  function startBed() {
+    if (bedTimer || !ctx) return;
+    // 电平参照书里 engine 的环境床(增益 .02-.04):压到翻页声之下约 8dB,只作"屋子是活的"那层底
+    layer('lowpass', 200, .75, .042, .06, 45);   // 房间低频(通风/远处脚步的底座)
+    layer('bandpass', 1500, .5, .005);           // 空气嘶声,几乎听不见但让人"在室内"
+    bedTimer = setTimeout(distantPaper, 5000 + Math.random() * 7000);
+  }
+  // 远处的翻书声:极轻、慢、随机音高,证明书房里不止你一个人
+  function distantPaper() {
+    bedTimer = null;
+    if (!ctx) return;
+    var v = .012 + Math.random() * .012;
+    noise({ type: 'bandpass', f: 2200 + Math.random() * 1400, f2: 900, dur: .45 + Math.random() * .3, vol: v, q: 1.2 });
+    if (Math.random() < .35) noise({ type: 'highpass', f: 5200, dur: .1, vol: v * .4, delay: .12 });
+    bedTimer = setTimeout(distantPaper, 11000 + Math.random() * 17000);
+  }
+  function setMuted(m) {
+    muted = m;
+    try { localStorage.setItem('fsMuted', m ? '1' : '0'); } catch (e) { }
+    if (master) master.gain.setTargetAtTime(m ? 0 : .85, ctx.currentTime, .05);
+  }
+  return { init: init, rustle: rustle, setMuted: setMuted, get muted() { return muted; }, get ctx() { return ctx; } };
+})();
+
+// 首次用户手势解锁音频(pointerdown 覆盖鼠标/触屏,keydown 覆盖键盘翻页)
+addEventListener('pointerdown', function () { SFX.init(); }, { capture: true });
+addEventListener('keydown', function () { SFX.init(); }, { capture: true });
+(function () {
+  var mb = document.getElementById('mute');
+  function paint() {
+    mb.setAttribute('aria-pressed', SFX.muted ? 'true' : 'false');
+    mb.setAttribute('aria-label', SFX.muted ? '打开声音' : '静音');
+    document.getElementById('ico-snd').toggleAttribute('hidden', SFX.muted);
+    document.getElementById('ico-mute').toggleAttribute('hidden', !SFX.muted);
+  }
+  mb.addEventListener('click', function () { SFX.init(); SFX.setMuted(!SFX.muted); paint(); });
+  paint();
+})();
 
 function coverFace(cls, bi) {
   const b = BOOKS[bi];
@@ -353,6 +467,8 @@ function go(n) {
   if (n === cur || animating) return;
   animating = true;
   const moving = (n > cur) ? nodes[cur] : nodes[n];   // 单步翻动的那一页
+  // 合上/翻开封面时这张纸更厚更硬,声音给重一点(1.25);内页常规
+  SFX.rustle((cur === 0 || n === 0) ? 1.25 : 1);
   moving.classList.add('turning');
   cur = n;
   render();
