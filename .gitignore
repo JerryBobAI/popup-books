@@ -12,7 +12,7 @@
 */refs/
 */assets_src/
 */assets_cut/
-*/voice_out/
+*/voice_out/*.wav
 *.mp4
 
 .DS_Store
