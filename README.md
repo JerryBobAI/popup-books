@@ -11,6 +11,7 @@ index.html                书房目录册（由 tools/build_flip_index.py 生成
 tools/
   build_flip_index.py     生成 index.html
   check_flip.py           全流程自检（翻页 / 缩放 / 进书 / 返回）
+  check_audio.py          声音自检（离线渲染，量翻页声与底噪电平）
   make_flat_covers.py     合成两本书的平面封面 → tools/covers/
   inject_back.py          给书页注入「‹ 书房」返回按钮 + 开场黑场（幂等）
   shot_riyuatan.py        日月潭页面截图验证
@@ -31,7 +32,18 @@ tools/
 ```bash
 python3 tools/build_flip_index.py   # 改完脚本重跑，再跑自检
 python3 tools/check_flip.py         # 期望末行「全部通过」
+python3 tools/check_audio.py        # 期望末行「声音自检通过」
 ```
+
+## 声音
+
+全部由 WebAudio 实时合成，**不加载任何音频文件**（单文件、离线可用）。首次点击/按键时解锁 `AudioContext`。
+
+- **翻页声**：`rustle()` 与小书引擎 `engine.js` 同一条配方——3200→1200Hz 带通扫频（纸面摩擦）+ 5000Hz 高通短促尾音（纸张回弹）。合上/翻开封面时音量 ×1.25（这张纸更厚）。
+- **图书馆底噪**：200Hz 低通房间低频（0.06Hz 慢摆，像远处的通风）+ 极轻空气嘶声 + 每 11–28 秒一次随机音高的**远处翻书声**。层级控制在翻页峰值之下约 25dB。
+- **静音**：navbar 右下喇叭键，状态存 `localStorage.fsMuted`。
+
+改音量只动 `build_flip_index.py` 里 `startBed()` 的 `layer()` 参数（底噪）或 `rustle()` 里的 `vol`（翻页），改完跑 `check_audio.py` 看电平是否还在合理区间。
 
 书的重新打包走 popup-studio 技能：`build.py <BOOK_DIR>` → `shoot.py`。
 
