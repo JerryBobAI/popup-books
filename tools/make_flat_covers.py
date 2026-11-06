@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """合成两本书的平面完整封面(900x1200 3:4):底色+金框+书名+副题+圆窗主画+翻开它"""
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import os
 import pathlib
 CV = pathlib.Path(__file__).resolve().parent / 'covers'
 CV.mkdir(exist_ok=True)
@@ -107,6 +108,14 @@ def make(title, cover_png, shot, out, bg_scale):
     im.save(out, 'JPEG', quality=88)
     print('合成', title, '->', out, '底色', base)
 
-import os
-for job in JOBS:
-    make(*job)
+def ensure(title, art, shot, out, bg_scale=0.78):
+    """封面已存在就跳过；缺了就按同一套版式合成（build_flip_index.py 自动补新书封面用）"""
+    if os.path.exists(out):
+        return out
+    make(title, art, shot, out, bg_scale)
+    return out
+
+
+if __name__ == '__main__':
+    for job in JOBS:
+        make(*job)

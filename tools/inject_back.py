@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""给两本书顶层 html 注入「‹ 书房」返回按钮 + 开场黑场渐显(幂等,标记 FLIP_SHELF_BACK)"""
+"""给每本书顶层 html 注入「‹ 书房」返回按钮 + 开场黑场渐显(幂等,标记 FLIP_SHELF_BACK)
+
+顶层 html = <书目录>/<书名>.html（build.py 输出的 standalone 副本，书目录根）。
+**build.py 重建会覆盖它，重建后必须重跑本脚本。**
+"""
 import pathlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = [
-    str(ROOT / '坐井观天/坐井观天.html'),
-    str(ROOT / '日月潭/日月潭的一天.html'),
-]
+# 自动发现：书目录根的 html（dist/ 在下一层，不会命中）
+FILES = sorted(str(p) for p in ROOT.glob('*/*.html') if p.parent.name != 'tools')
 MARK = 'FLIP_SHELF_BACK'
 
 SNIPPET = '''<div id="fsbBack" title="返回书房" style="position:fixed;left:18px;top:64px;z-index:9998;background:rgba(18,12,7,.62);border:1px solid rgba(232,217,189,.3);color:#e9dcbd;font:600 14px/1 'Songti SC','STSong',serif;letter-spacing:2px;padding:10px 16px 10px 13px;border-radius:999px;cursor:pointer;backdrop-filter:blur(4px);user-select:none">&#8249;&nbsp;&nbsp;书 房</div>
