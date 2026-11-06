@@ -1,15 +1,15 @@
 {
   "title": "达芬奇的手稿",
   "voices": {
-    "旁白": {"voice": "longmiao_v3", "speech_rate": 0.94, "pitch_rate": 1.0, "volume": 55,
+    "旁白": {"voice": "longmiao_v3", "fish_voice": "8bb365e120ac4391981f12bcad38ffab", "speech_rate": 0.94, "pitch_rate": 1.0, "volume": 55,
              "why": "龙妙，有声书女声，抑扬顿挫，讲这种安静的夜里故事最稳", "note": "备选：longyue_v3（龙悦，温暖磁性）、longxiu_v3（龙修，男声说书）"},
-    "皮诺": {"voice": "longjielidou_v3", "speech_rate": 1.02, "pitch_rate": 1.06, "volume": 62,
+    "皮诺": {"voice": "longjielidou_v3", "fish_voice": "c837652e3eb94c1faf510b16ad3fb408", "speech_rate": 1.02, "pitch_rate": 1.06, "volume": 62,
              "why": "龙杰力豆，十岁男孩，阳光顽皮，配小纸人倔强的口气正好", "note": "备选：longniuniu_v3（龙牛牛，6–15 男童）、longpaopao_v3（龙泡泡，更俏皮）"},
-    "咕咕": {"voice": "longpaopao_v3", "speech_rate": 1.0, "pitch_rate": 1.12, "volume": 55,
+    "咕咕": {"voice": "longpaopao_v3", "fish_voice": "f8ed086f576849a6b9fc26e3cac23942", "speech_rate": 1.0, "pitch_rate": 1.12, "volume": 55,
              "why": "龙泡泡，小动物专用泡泡音，只有「咕」，越轻越像鸟", "note": "备选：longshanshan_v3（龙闪闪，戏剧化童声）"},
-    "达芬奇": {"voice": "longlaobo_v3", "speech_rate": 0.9, "pitch_rate": 0.98, "volume": 58,
+    "达芬奇": {"voice": "longlaobo_v3", "fish_voice": "2a038cfe111546e2bce76d2fbfbe6bf6", "speech_rate": 0.9, "pitch_rate": 0.98, "volume": 58,
              "why": "龙老伯，六十岁以上男声，全篇只说一句「嗯？」，要苍老又要轻", "note": "备选：longsanshu_v3（龙三叔，沉稳质感）、longxiu_v3（龙修）"},
-    "发条车": {"voice": "longjiqi_v3", "speech_rate": 1.0, "pitch_rate": 1.0, "volume": 58,
+    "发条车": {"voice": "longjiqi_v3", "fish_voice": "c837652e3eb94c1faf510b16ad3fb408", "speech_rate": 1.0, "pitch_rate": 1.0, "volume": 58,
              "why": "龙机器，呆萌机器人，只发一个「咔哒」", "note": "备选：longpaopao_v3（龙泡泡）"}
   },
   "scenes": {
