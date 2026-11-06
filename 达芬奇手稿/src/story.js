@@ -695,12 +695,14 @@
   const DETAILS = {};
 
   /* ---------------- ambience ---------------- */
-  // 夜画室 · 纸页 · 屋顶的风 · 大院夜风 · 葡萄架虫鸣 · 钟楼高处 · 清晨
+  // 夜画室 · 纸页 · 屋顶的风 · 葡萄架虫鸣 · 大院夜风 · 钟楼高处 · 清晨
   // 真实采样（Stable Audio 3 生成，window.BED_AUDIO 由 src/audio.js 嵌入），
   // 与日月潭同一套做法——实时合成的白噪听不出场景，只有真的风声虫声才对得上画面。
+  // 第 4 跨页是树梢(螺旋桨把皮诺提上树)，用葡萄架叶响+虫鸣；
+  // 第 5 跨页是院子(院墙+乌龟)，用大院夜风。
   function makeBeds() {
     const A = window.BED_AUDIO || {};
-    return ['studio', 'paper', 'roof', 'courtyard', 'arbor', 'tower', 'dawn']
+    return ['studio', 'paper', 'roof', 'arbor', 'courtyard', 'tower', 'dawn']
       .map(k => A[k] ? SFX.bed({ url: A[k] }) : null);
   }
   function bedLevel(i) { return [.14, .11, .15, .13, .12, .15, .12][i]; }
