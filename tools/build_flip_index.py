@@ -5,23 +5,69 @@
 """
 import base64
 import pathlib
+import re
+import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-
-BOOKS = [
-    {
-        'title': '坐井观天',
-        'sub': '一本会站起来的纸艺立体书 · 5 个跨页',
-        'file': '坐井观天/坐井观天.html',
-        'img': str(ROOT / 'tools' / 'covers' / 'cover_flat_坐井观天.jpg'),
-    },
-    {
-        'title': '日月潭的一天',
-        'sub': '一本会站起来的纸艺立体书 · 5 个跨页',
-        'file': '日月潭/日月潭的一天.html',
-        'img': str(ROOT / 'tools' / 'covers' / 'cover_flat_日月潭的一天.jpg'),
-    },
-]
+CV = ROOT / 'tools' / 'covers'
 OUT = str(ROOT / 'index.html')
+
+# 固定顺序的老书放这里；新书自动按完成时间追加在后面，不用改脚本
+ORDER = ['坐井观天', '日月潭的一天']
+
+
+def page_count(d):
+    """跨页数：src/story.js 里 ART 的 N() { 条目"""
+    p = d / 'src' / 'story.js'
+    if not p.exists():
+        return None
+    s = p.read_text(encoding='utf-8')
+    m = re.search(r'const ART = \{(.*?)\n  \};', s, re.S)
+    if not m:
+        return None
+    return len(re.findall(r'^\s{4}\d+\(\)\s*\{', m.group(1), re.M)) or None
+
+
+def discover():
+    """扫一遍仓库：每个书目录根下的唯一 html 就是这本书的网页版"""
+    out = []
+    for d in sorted(ROOT.iterdir()):
+        if not d.is_dir() or d.name.startswith('.') or d.name in ('tools', 'node_modules'):
+            continue
+        htmls = [p for p in d.glob('*.html') if p.stem != 'index']
+        if len(htmls) != 1:
+            continue
+        h = htmls[0]
+        n = page_count(d)
+        out.append({
+            'title': h.stem,
+            'sub': '一本会站起来的纸艺立体书 · %s 个跨页' % (n or 5),
+            'file': '%s/%s' % (d.name, h.name),
+            'dir': d,
+            'mtime': h.stat().st_mtime,
+        })
+    out.sort(key=lambda b: (
+        0, ORDER.index(b['title']), 0) if b['title'] in ORDER else (
+        1, b['mtime'], b['title']))
+    return out
+
+
+BOOKS = discover()
+
+# 新书没封面就按老版式合成一张（圆心主画取 assets_cut/C1_封面.png）
+sys.path.insert(0, str(ROOT / 'tools'))
+import make_flat_covers as mfc
+for b in BOOKS:
+    cov = CV / ('cover_flat_%s.jpg' % b['title'])
+    if not cov.exists():
+        art = b['dir'] / 'assets_cut' / 'C1_封面.png'
+        if not art.exists():
+            art = b['dir'] / 'assets' / 'cover.png'
+        shot = CV / ('cover_shot_%s.png' % b['title'])
+        if art.exists():
+            mfc.ensure(b['title'], str(art), str(shot if shot.exists() else art), str(cov))
+        else:
+            sys.exit('缺封面且找不到主画：%s' % b['title'])
+    b['img'] = str(cov)
 
 # 平面合成封面(900x1200)缩到 720x960 转 base64
 import io
@@ -178,12 +224,14 @@ PAGE = r'''<!DOCTYPE html>
   .album-bottom .dia { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(146,116,66,.75); transform: rotate(45deg); }
   .album-bottom .count { font-size: 12px; letter-spacing: 4px; margin-top: 8px; color: #8a744c; }
   /* ---- 书封面页 ---- */
-  .book-cover { background: #241a10; cursor: pointer; position: relative; }
+  /* 这里不能写 position: relative——会盖掉 .face 的 absolute/inset:0，
+     让正反两面退化成块级流上下串行排出「一页压一页」的鬼影。
+     扫光 ::after 的包含块本来就是 .face（absolute），不需要这条。 */
+  .book-cover { background: #241a10; cursor: pointer; }
   .book-cover img {
     width: 100%; height: 100%; object-fit: cover; display: block;
-    transition: transform .35s ease;
   }
-  .book-cover:hover img { transform: scale(1.025); }
+  /* 封面不做悬停放大——书本页（引擎版）也没有这个效果，两处保持一致 */
   /* 封面扫光(同小书引擎 sheen: 每 5s 斜向扫过一遍, AdditiveBlending≈screen) */
   .book-cover::after {
     content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -273,7 +321,9 @@ PAGE = r'''<!DOCTYPE html>
 'use strict';
 const BOOKS = __BOOKS__;
 const COVERS = __COVERS__;
-const N = BOOKS.length + 1;   // 纸0(封面|书0) + 中间纸(书i|书2i) + 末纸(封底|—)
+// 纸数：纸0(目录封面|书0) + 成对的中间纸(正=书2k-1,背=书2k) + 末纸(封底)
+// 旧写法 BOOKS.length+1 只对两本书成立；三本时会多出一页且第 3 本在正反两面重复出现
+const N = Math.max(2, 2 + Math.floor(BOOKS.length / 2));
 
 /* ---------- 声音:WebAudio 实时合成,不加载任何音频文件(离线可用) ----------
    翻页 rustle() 与小书引擎 engine.js 的 rustle() 同一条配方;
@@ -420,8 +470,8 @@ for (let i = 0; i < N; i++) {
         '<small>翻开下一本,就是一整个会动的世界</small><span class="dia"></span>' +
       '</div>';
   } else {
-    // 中间纸正面 = 书 i 封面页
-    front = coverFace('face front book-cover', i);
+    // 中间纸正面 = 书 2i-1 封面页（纸0 的正面已被目录封面占用，故下标错开一位）
+    front = coverFace('face front book-cover', 2 * i - 1);
   }
   front.insertAdjacentHTML('beforeend', '<div class="spine-groove"></div>');
   let back;
@@ -443,13 +493,23 @@ for (let i = 0; i < N; i++) {
 }
 
 // ---- 状态与翻页 ----
-let cur = 1;   // 默认摊开在第一跨页(左=书0,右=书1)
+// 默认摊开在第一跨页(左=书0,右=书1)。
+// 从书本页返回时回到刚才那一跨页：进书时把 cur 写进 sessionStorage（同一 tab
+// 跨导航保留），书房加载时读回；新标签/首次打开仍是第 1 跨页。
+const savedCur = (function () { try { return parseInt(sessionStorage.getItem('shelfCur'), 10); } catch (e) { return NaN; } })();
+let cur = (savedCur >= 0 && savedCur < N) ? savedCur : 1;
 let animating = false;
 
-function render() {
+function render(keep) {
   nodes.forEach(function (pg, i) {
     pg.classList.toggle('flipped', i < cur);
     pg.style.zIndex = (i < cur) ? (i + 1) : (N - i);
+    // 翻过两页以上的纸与当前左页共面(z 都≈0)，会互相覆盖出「一页压着一页」的鬼影。
+    // 只留当前跨页的左(cur-1)/右(cur)两张可见，其余整张收起。
+    // keep = 翻页动画期间额外保留的纸：原跨页里被移出可见集的那一张，
+    //        不保留的话翻动一开始「另一页」就凭空消失，只剩一张纸在转。
+    pg.style.visibility =
+      (i === cur || i === cur - 1 || (keep && keep.indexOf(i) >= 0)) ? 'visible' : 'hidden';
   });
   book.classList.toggle('closed', cur === 0);
   document.getElementById('prev').classList.toggle('off', cur === 0);
@@ -469,14 +529,15 @@ function go(n) {
   const moving = (n > cur) ? nodes[cur] : nodes[n];   // 单步翻动的那一页
   // 合上/翻开封面时这张纸更厚更硬,声音给重一点(1.25);内页常规
   SFX.rustle((cur === 0 || n === 0) ? 1.25 : 1);
+  // 旧跨页的两张纸在翻页全程都留着:翻动那张会被 turning 抬到最上层盖过去,
+  // 另一张(马上要离开可见集的那页)陪到最后一起收,不会翻到一半先消失。
+  const keep = [cur - 1, cur].filter(function (i) { return i >= 0 && i < N; });
   moving.classList.add('turning');
   cur = n;
-  render();
+  render(keep);
   setTimeout(function () {
     moving.classList.remove('turning');
-    nodes.forEach(function (pg, i) {
-      pg.style.zIndex = (i < cur) ? (i + 1) : (N - i);
-    });
+    render();
     animating = false;
   }, 880);
 }
@@ -504,6 +565,8 @@ function enterBook(i) {
   if (entered) return;
   entered = true;
   const b = BOOKS[i];
+  // 记住当前跨页，从书里返回时书房恢复到这里
+  try { sessionStorage.setItem('shelfCur', cur); } catch (e) {}
   document.getElementById('fade').classList.add('on');
   setTimeout(function () { location.href = encodeURI(b.file); }, 500);
 }
