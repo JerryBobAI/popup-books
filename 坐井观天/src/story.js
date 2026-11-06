@@ -393,8 +393,13 @@
 
   /* ---------------- ambience ---------------- */
   // 井底滴水回声 · 井中夜风 · 井沿鸟鸣草原 · 井底安静 · 夜晚虫鸣
-  function makeBeds() { return [SFX.bed({ type: 'bandpass', f: 900, q: 3, lfo: .5, lfoDepth: 400 }), SFX.bed({ f: 480, lfo: .18, lfoDepth: 260 }), SFX.bed({ type: 'bandpass', f: 3600, q: 5, lfo: 5, lfoDepth: 800 }), null, SFX.bed({ type: 'bandpass', f: 2600, q: 2.2, lfo: 9, lfoDepth: 600 })]; }
-  function bedLevel(i) { return [.02, .035, .03, 0, .04][i]; }
+  // 真实采样（Stable Audio 3 生成，window.BED_AUDIO 由 src/audio.js 嵌入）；第 4 页仍是安静无声。
+  function makeBeds() {
+    const A = window.BED_AUDIO || {};
+    return ['drip', 'wind', 'meadow', null, 'night']
+      .map(k => (k && A[k]) ? SFX.bed({ url: A[k] }) : null);
+  }
+  function bedLevel(i) { return [.12, .13, .14, 0, .13][i]; }
 
   /* ---------------- auto demo ---------------- */
   async function demoScript(W8, S) {
