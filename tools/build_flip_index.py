@@ -1,0 +1,502 @@
+# -*- coding: utf-8 -*-
+"""生成 <repo>/index.html —— 翻页式藏书目录册(纯 CSS,无 WebGL)
+封面图:从两本书网页版截取的合书封面(裁掉上下 UI 条),存于 tools/covers/
+路径全部相对本文件推导,仓库搬家不用改代码。
+"""
+import base64
+import pathlib
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+BOOKS = [
+    {
+        'title': '坐井观天',
+        'sub': '一本会站起来的纸艺立体书 · 5 个跨页',
+        'file': '坐井观天/坐井观天.html',
+        'img': str(ROOT / 'tools' / 'covers' / 'cover_flat_坐井观天.jpg'),
+    },
+    {
+        'title': '日月潭的一天',
+        'sub': '一本会站起来的纸艺立体书 · 5 个跨页',
+        'file': '日月潭/日月潭的一天.html',
+        'img': str(ROOT / 'tools' / 'covers' / 'cover_flat_日月潭的一天.jpg'),
+    },
+]
+OUT = str(ROOT / 'index.html')
+
+# 平面合成封面(900x1200)缩到 720x960 转 base64
+import io
+from PIL import Image
+
+encoded = []
+for b in BOOKS:
+    im = Image.open(b['img'])
+    w, h = im.size
+    im = im.resize((720, 960), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=84)
+    encoded.append(base64.b64encode(buf.getvalue()).decode())
+    print('封面 %s: %dx%d -> %.0f KB(base64)' % (b['title'], 720, 960, len(encoded[-1]) / 1024))
+
+COVERS_JS = '[' + ','.join("'data:image/jpeg;base64,%s'" % e for e in encoded) + ']'
+
+PAGE = r'''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>立体书房 · 藏书目录</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  /* --pw 对齐小书: 小书书宽 2.0 世界单位 vs 视野宽 2.005 = 横向占屏 ~100%(实测 cam.dist=2.053 fov=32) */
+  :root { --pw: min(32vw, 52vh, 470px); --tilt: 49.27deg; --yaw: 0deg; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: radial-gradient(120% 90% at 50% 30%, #2a1e13 0%, #1a120b 58%, #120d08 100%);
+    font-family: "Songti SC", "STSong", "SimSun", serif;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; -webkit-user-select: none;
+    /* 触屏拖拽视角必需: 否则纵向拖被浏览器当滚动接管, pointer 流被 cancel(横向无滚动空间幸存) */
+    touch-action: none; overscroll-behavior: none;
+  }
+  /* 顶部题签 */
+  #head {
+    position: fixed; top: 30px; left: 0; right: 0; text-align: center;
+    pointer-events: none;
+  }
+  #head b {
+    display: block; font-size: 26px; letter-spacing: 12px; text-indent: 12px;
+    color: #e2d3b4; font-weight: 700; text-shadow: 0 2px 12px rgba(0,0,0,.6);
+  }
+  #head small {
+    display: block; margin-top: 8px; font-size: 12px; letter-spacing: 4px;
+    color: #8f7c5e; font-family: "PingFang SC", sans-serif;
+  }
+  /* ===== 册子(双页摊开 + 立体姿态,同书本视角: az=0 正前 · pol .86 ≈ 俯视41° · 长焦) ===== */
+  #stage {
+    /* 透视强度对齐小书: 小书展开态 roundtrip dist=3.159 / 书宽 2.0 = 1.58;
+       CSS 侧同理 P = 1.58 × 书宽(2·pw) = 3.16·pw */
+    perspective: calc(var(--pw) * 3.16);
+    filter: drop-shadow(0 34px 44px rgba(0,0,0,.55));
+    transform: translateY(1.5vh);
+    transition: transform .18s ease-out;
+  }
+  /* 姿态层: 拖拽 lerp 每帧驱动, 绝不能带 transition(否则每帧变化被 .85s 平滑吞掉=糊+滞后) */
+  #pose {
+    transform-style: preserve-3d;
+    /* 相机 orbit 的 CSS 等价变换(2026-11-06 矩阵推导 + three.js 真值对数):
+       书平躺桌面 → 绕相机横移等价于「书在自身平面内转 az,再把整个平面按极角 pol 后仰」,
+       即 M_css = R_x(pol)·R_z(az)。CSS 从左到右=外层到内层,故 rotateX 在最左。
+       实测校验(az=31.5°, pol=.86): 如此顶边倾角 18.61°,与 three.js 相机投影 18.62° 逐位吻合;
+       用 rotateY 会得 25.0°(多 6.4°),且 rotateX 需写 pol(49.27°)、不是 90-pol(41°)。
+       书的几何中心恒在 stage 中心不动;书缝会横扫(az31.5 时 579→906),
+       小书同样如此(884→498),这正是「书不动、视角绕着转」的正确投影。 */
+    transform: rotateX(var(--tilt)) rotateZ(var(--yaw));
+  }
+  #book {
+    width: calc(var(--pw) * 2); height: calc(var(--pw) * 4 / 3);
+    position: relative; perspective: 1400px;
+    transform-style: preserve-3d;
+    transition: transform .85s cubic-bezier(.42,.05,.3,1);
+    cursor: pointer;
+  }
+  #book.closed { transform: translateX(calc(var(--pw) * -.5)); }
+  .page {
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 50%;
+    transform-origin: left center;
+    transform-style: preserve-3d;
+    transition: transform .85s cubic-bezier(.42,.05,.3,1);
+  }
+  .page.flipped { transform: rotateY(-180deg); }
+  .page.turning { z-index: 30 !important; }
+  .face {
+    position: absolute; inset: 0; overflow: hidden;
+    backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    border-radius: 6px 14px 14px 6px;
+    box-shadow: inset 0 0 0 1px rgba(60,42,24,.25);
+  }
+  .face.back {
+    transform: rotateY(180deg);
+    background:
+      repeating-linear-gradient(0deg, rgba(120,100,70,.05) 0 1px, transparent 1px 4px),
+      linear-gradient(90deg, #e9dfc6, #e2d6b8 60%, #d9cba8);
+    border-radius: 14px 6px 6px 14px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .face.back::after {
+    content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 5%;
+    background: linear-gradient(90deg, transparent, rgba(90,64,38,.35));
+  }
+  /* 扉页/衬页(已翻页背面) */
+  .flyleaf { text-align: center; }
+  .flyleaf .dia { display: inline-block; width: 9px; height: 9px; border: 1.5px solid rgba(146,116,66,.7); transform: rotate(45deg); }
+  .flyleaf p { margin-top: 12px; font-size: calc(var(--pw) * .05); letter-spacing: 6px; text-indent: 6px; color: #6d5a38; }
+  /* 装订沟(每页正面左缘) */
+  .front .spine-groove {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 5.5%;
+    background: linear-gradient(90deg, rgba(50,34,18,.4), rgba(50,34,18,.12) 55%, transparent);
+    pointer-events: none;
+  }
+  /* ---- p0 目录册封面 ---- */
+  .album-cover {
+    background:
+      radial-gradient(140% 110% at 20% 8%, rgba(255,252,240,.5), transparent 46%),
+      repeating-linear-gradient(45deg, rgba(140,118,80,.06) 0 2px, transparent 2px 5px),
+      linear-gradient(160deg, #e7dcbf, #ddcfae 55%, #d2c29c);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .album-frame {
+    position: absolute; inset: 5.5%;
+    border: 2px solid rgba(146,116,66,.75);
+    outline: 1px solid rgba(146,116,66,.4);
+    outline-offset: 5px;
+    border-radius: 4px;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 9% 6%;
+  }
+  .album-frame .corner {
+    position: absolute; width: 14px; height: 14px;
+    border: 2px solid rgba(146,116,66,.75);
+    transform: rotate(45deg);
+  }
+  .album-frame .c1 { top: -8px; left: -8px; } .album-frame .c2 { top: -8px; right: -8px; }
+  .album-frame .c3 { bottom: -8px; left: -8px; } .album-frame .c4 { bottom: -8px; right: -8px; }
+  .album-top { text-align: center; color: #6d5a38; }
+  .album-top small { font-size: 13px; letter-spacing: 6px; display: block; }
+  .album-top .rule { width: 54%; height: 1px; background: rgba(146,116,66,.6); margin: 12px auto 0; }
+  .album-title {
+    font-size: calc(var(--pw) * .17); letter-spacing: calc(var(--pw) * .045);
+    text-indent: calc(var(--pw) * .045); line-height: 1.25;
+    color: #4a3a20; font-weight: 700; text-align: center;
+    text-shadow: 0 1px 0 rgba(255,250,235,.6);
+  }
+  .album-title em {
+    display: block; font-style: normal; font-size: calc(var(--pw) * .042);
+    letter-spacing: calc(var(--pw) * .02); margin-top: calc(var(--pw) * .05);
+    color: #7c6640;
+  }
+  .album-bottom { text-align: center; color: #6d5a38; }
+  .album-bottom .dia { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(146,116,66,.75); transform: rotate(45deg); }
+  .album-bottom .count { font-size: 12px; letter-spacing: 4px; margin-top: 8px; color: #8a744c; }
+  /* ---- 书封面页 ---- */
+  .book-cover { background: #241a10; cursor: pointer; position: relative; }
+  .book-cover img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+    transition: transform .35s ease;
+  }
+  .book-cover:hover img { transform: scale(1.025); }
+  /* 封面扫光(同小书引擎 sheen: 每 5s 斜向扫过一遍, AdditiveBlending≈screen) */
+  .book-cover::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(112deg, transparent 43%, rgba(255,255,255,.3) 50%, transparent 57%);
+    background-size: 250% 100%;
+    mix-blend-mode: screen;
+    animation: coverSheen 5s linear infinite;
+  }
+  @keyframes coverSheen {
+    0%   { background-position: 165% 0; }
+    100% { background-position: -65% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .book-cover::after { animation: none; opacity: 0; } }
+  /* ---- 封底 ---- */
+  .album-back-face {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    color: #7c6640;
+  }
+  .album-back-face .dia { width: 10px; height: 10px; border: 1.5px solid rgba(146,116,66,.8); transform: rotate(45deg); }
+  .album-back-face p { font-size: calc(var(--pw) * .05); letter-spacing: 8px; text-indent: 8px; color: #5d4b2c; }
+  .album-back-face small { font-size: 12px; letter-spacing: 3px; color: #8a744c; font-family: "PingFang SC", sans-serif; }
+  /* ===== 翻页箭头(底部页点两侧,同书页面 .nav flex 布局 gap 12px) ===== */
+  .navbar {
+    position: fixed; bottom: 15px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px; z-index: 50;
+  }
+  .nav {
+    width: 40px; height: 40px; border-radius: 10px;
+    background: rgba(18, 12, 7, .55); border: 1px solid rgba(232,217,189,.22);
+    color: #e2d3b4; font-size: 19px; line-height: 38px; text-align: center;
+    cursor: pointer; transition: background .2s, opacity .3s;
+    font-family: sans-serif;
+  }
+  .nav:hover { background: rgba(40, 28, 16, .75); }
+  .nav.off { opacity: 0; pointer-events: none; }
+  /* 页点 */
+  #dots {
+    min-width: 84px; text-align: center; pointer-events: none;
+  }
+  #dots i {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: rgba(232,217,189,.22); margin: 0 7px; transition: background .25s;
+  }
+  #dots i.on { background: rgba(232,217,189,.75); }
+  /* 进出书转场 = 纯淡入淡出:大书渐暗(#fade),书页面黑场渐显(#fsbFade);返回反之 */
+  #fade { position: fixed; inset: 0; background: #120d08; opacity: 0; pointer-events: none; z-index: 190; transition: opacity .45s ease; }
+  #fade.on { opacity: 1; }
+  #seal {
+    position: fixed; right: 24px; bottom: 20px; font-size: 11px; letter-spacing: 3px;
+    color: #6e5c44; pointer-events: none; font-family: "PingFang SC", sans-serif;
+  }
+  #bootFade {
+    position: fixed; inset: 0; z-index: 300; background: #120d08;
+    transition: opacity .6s ease .05s; pointer-events: none;
+  }
+  @media (max-width: 900px) {
+    :root { --pw: min(46vw, 58vh); }
+    .navbar { gap: 8px; }
+    .nav { width: 36px; height: 36px; font-size: 17px; line-height: 34px; }
+    #dots { min-width: 60px; }
+    #seal { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="head"><b>立体书房</b><small>藏 书 目 录 · 单 击 翻 页 · 双 击 开 书</small></div>
+<div id="stage"><div id="pose"><div id="book"></div></div></div>
+<div class="navbar">
+  <button class="nav" id="prev">‹</button>
+  <div id="dots"></div>
+  <button class="nav" id="next">›</button>
+</div>
+<div id="fade"></div>
+<div id="seal">藏书 · 立体书室</div>
+<div id="bootFade"></div>
+<script>
+'use strict';
+const BOOKS = __BOOKS__;
+const COVERS = __COVERS__;
+const N = BOOKS.length + 1;   // 纸0(封面|书0) + 中间纸(书i|书2i) + 末纸(封底|—)
+
+function coverFace(cls, bi) {
+  const b = BOOKS[bi];
+  const el = document.createElement('div');
+  el.className = cls;
+  el.innerHTML = '<img src="' + COVERS[bi] + '" alt="' + b.title + '">';
+  return el;
+}
+
+const book = document.getElementById('book');
+const dots = document.getElementById('dots');
+
+// ---- 生成页面 ----
+const nodes = [];
+for (let i = 0; i < N; i++) {
+  const pg = document.createElement('div');
+  pg.className = 'page';
+  pg.dataset.idx = i;
+  let front;
+  if (i === 0) {
+    // 目录册封面
+    front = document.createElement('div');
+    front.className = 'face front album-cover';
+    front.innerHTML =
+      '<div class="album-frame">' +
+        '<span class="corner c1"></span><span class="corner c2"></span>' +
+        '<span class="corner c3"></span><span class="corner c4"></span>' +
+        '<div class="album-top"><small>藏 书 目 录</small><div class="rule"></div></div>' +
+        '<div class="album-title">立体<br>书房<em>每本书都会站起来</em></div>' +
+        '<div class="album-bottom"><span class="dia"></span></div>' +
+      '</div>';
+  } else if (i === N - 1) {
+    // 封底
+    front = document.createElement('div');
+    front.className = 'face front';
+    front.style.cssText = 'background:linear-gradient(160deg,#e7dcbf,#ddcfae 55%,#d2c29c);display:flex;';
+    front.innerHTML =
+      '<div class="album-back-face" style="width:100%">' +
+        '<span class="dia"></span><p>新书上架中</p>' +
+        '<small>翻开下一本,就是一整个会动的世界</small><span class="dia"></span>' +
+      '</div>';
+  } else {
+    // 中间纸正面 = 书 i 封面页
+    front = coverFace('face front book-cover', i);
+  }
+  front.insertAdjacentHTML('beforeend', '<div class="spine-groove"></div>');
+  let back;
+  if (i === N - 1) {
+    back = document.createElement('div');
+    back.className = 'face back';
+  } else if (2 * i < BOOKS.length) {
+    // 背面 = 书 2i 封面页(左页)
+    back = coverFace('face back book-cover', 2 * i);
+  } else {
+    back = document.createElement('div');
+    back.className = 'face back';
+    back.innerHTML = '<div class="flyleaf"><span class="dia"></span></div>';
+  }
+  pg.appendChild(front);
+  pg.appendChild(back);
+  book.appendChild(pg);
+  nodes.push(pg);
+}
+
+// ---- 状态与翻页 ----
+let cur = 1;   // 默认摊开在第一跨页(左=书0,右=书1)
+let animating = false;
+
+function render() {
+  nodes.forEach(function (pg, i) {
+    pg.classList.toggle('flipped', i < cur);
+    pg.style.zIndex = (i < cur) ? (i + 1) : (N - i);
+  });
+  book.classList.toggle('closed', cur === 0);
+  document.getElementById('prev').classList.toggle('off', cur === 0);
+  document.getElementById('next').classList.toggle('off', cur === N - 1);
+  dots.innerHTML = '';
+  for (let i = 0; i < N; i++) {
+    const d = document.createElement('i');
+    if (i === cur) d.className = 'on';
+    dots.appendChild(d);
+  }
+}
+
+function go(n) {
+  n = Math.max(0, Math.min(N - 1, n));
+  if (n === cur || animating) return;
+  animating = true;
+  const moving = (n > cur) ? nodes[cur] : nodes[n];   // 单步翻动的那一页
+  moving.classList.add('turning');
+  cur = n;
+  render();
+  setTimeout(function () {
+    moving.classList.remove('turning');
+    nodes.forEach(function (pg, i) {
+      pg.style.zIndex = (i < cur) ? (i + 1) : (N - i);
+    });
+    animating = false;
+  }, 880);
+}
+
+document.getElementById('next').addEventListener('click', function () { go(cur + 1); });
+document.getElementById('prev').addEventListener('click', function () { go(cur - 1); });
+addEventListener('keydown', function (e) {
+  if (e.key === 'ArrowRight') go(cur + 1);
+  if (e.key === 'ArrowLeft') go(cur - 1);
+});
+// 触屏滑动
+let tx = null;
+addEventListener('touchstart', function (e) { tx = e.touches[0].clientX; }, { passive: true });
+addEventListener('touchend', function (e) {
+  if (tx === null) return;
+  const dx = e.changedTouches[0].clientX - tx;
+  if (dx < -40) go(cur + 1);
+  if (dx > 40) go(cur - 1);
+  tx = null;
+}, { passive: true });
+
+// ---- 双击封面 → 纯淡出(黑场) → 进入,书页面黑场渐显 ----
+let entered = false;
+function enterBook(i) {
+  if (entered) return;
+  entered = true;
+  const b = BOOKS[i];
+  document.getElementById('fade').classList.add('on');
+  setTimeout(function () { location.href = encodeURI(b.file); }, 500);
+}
+
+// ---- 滚轮/双指缩放册子(同书页面: zoom 钳 .8~1.8, 指数步进 exp(-deltaY*.001)) ----
+let viewScale = 1;
+const stage = document.getElementById('stage');
+function setZoom(s) {
+  viewScale = Math.min(1.8, Math.max(.8, s));
+  stage.style.transform = 'translateY(1.5vh) scale(' + viewScale + ')';
+}
+addEventListener('wheel', function (e) {
+  if (entered) return;
+  e.preventDefault();
+  setZoom(viewScale * Math.exp(-e.deltaY * .001));
+}, { passive: false });
+// 触屏双指捏合
+let pinchD = null;
+addEventListener('touchmove', function (e) {
+  if (entered || e.touches.length !== 2) return;
+  const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  if (pinchD !== null) setZoom(viewScale * (d / pinchD));
+  pinchD = d;
+}, { passive: true });
+addEventListener('touchend', function () { pinchD = null; }, { passive: true });
+
+// ---- 拖拽转视角(只横向旋转; 每帧 lerp 惯性跟随 k=1-exp(-dt*6), 松手停在当前视角不回正, 双击书外空白复位) ----
+const pose = document.getElementById('pose');
+let orb = null, dragged = false;
+let yawT = 0, polT = .86, yawC = 0, polC = .86;
+addEventListener('pointerdown', function (e) {
+  if (entered || e.target.closest('.navbar, #head, #seal')) return;
+  orb = { x0: e.clientX, y0: e.clientY, az0: yawT, pol0: polT, id: e.pointerId };
+});
+addEventListener('pointermove', function (e) {
+  if (!orb || e.pointerId !== orb.id || entered) return;
+  const dx = e.clientX - orb.x0, dy = e.clientY - orb.y0;
+  if (!dragged && Math.hypot(dx, dy) < 5) return;
+  dragged = true;
+  // 只横向旋转(2026-11-06 用户裁决:左右拖不许带出上下翻)——polT 恒 .86,纵向位移忽略
+  yawT = Math.max(-.55, Math.min(.55, orb.az0 - dx * .004));
+});
+addEventListener('pointerup', function (e) {
+  if (!orb || e.pointerId !== orb.id) return;
+  orb = null;
+  // click 在 pointerup 后同步派发(被 dragged 抑制), 之后恢复单击翻页
+  if (dragged) setTimeout(function () { dragged = false; }, 60);
+});
+// 每帧惯性逼近(同引擎 cam.az += (azT-az)*k)
+let posePrev = performance.now();
+(function poseLoop(now) {
+  now = now || performance.now();
+  const dt = Math.max(.001, (now - posePrev) / 1000);
+  posePrev = now;
+  const k = 1 - Math.exp(-dt * 6);
+  if (Math.abs(yawT - yawC) > .0006 || Math.abs(polT - polC) > .0006) {
+    yawC += (yawT - yawC) * k;
+    polC += (polT - polC) * k;
+    pose.style.setProperty('--yaw', (yawC * 57.2958).toFixed(3) + 'deg');
+    // rotateX 角 = 极角 pol 本身(小书 pol=.86rad=49.27°),不是 90-pol
+    pose.style.setProperty('--tilt', (polC * 57.2958).toFixed(3) + 'deg');
+  }
+  requestAnimationFrame(poseLoop);
+})();
+// 双击书外空白复位视角(书页面引擎: orbit 区域双击 azT=0/polT=base; 书上双击=进书, 走 #book 自己的判定)
+addEventListener('dblclick', function (e) {
+  if (entered || e.target.closest('#book')) return;
+  yawT = 0; polT = .86;
+});
+
+// ---- 单击册面翻页(左退右进)，双击书封面页进入 ----
+let clickTimer = null;
+book.addEventListener('click', function (e) {
+  if (entered || dragged) return;
+  const r = book.getBoundingClientRect();
+  const right = (cur === 0) ? true : ((e.clientX - r.left) > r.width / 2);
+  if (clickTimer !== null) {          // 260ms 内第二击 = 双击
+    clearTimeout(clickTimer);
+    clickTimer = null;
+    let bi = -1;                       // 双击处对应的 BOOKS 下标
+    if (right) { if (cur >= 1 && cur <= N - 2) bi = cur; }
+    else if (cur >= 1) { const L = 2 * (cur - 1); if (L < BOOKS.length) bi = L; }
+    if (bi >= 0) enterBook(bi);
+    return;
+  }
+  clickTimer = setTimeout(function () {   // 单击确认 = 翻页
+    clickTimer = null;
+    go(cur + (right ? 1 : -1));
+  }, 260);
+});
+
+render();
+
+// 开场黑场渐显(与书页面进出场的暗转衔接)
+var bootFade = document.getElementById('bootFade');
+function bootHide() { bootFade.style.opacity = '0'; }
+if (document.readyState === 'complete') bootHide();
+else { addEventListener('load', bootHide); setTimeout(bootHide, 2500); }
+</script>
+</body>
+</html>
+'''
+
+# 手工拼 JS 对象字面量(repr 的 Python 单引号键不是合法 JS)
+books_js = '[' + ','.join(
+    "{title:'%s',sub:'%s',file:'%s'}" % (b['title'], b['sub'], b['file'])
+    for b in BOOKS
+) + ']'
+page = PAGE.replace('__COVERS__', COVERS_JS).replace('__BOOKS__', books_js)
+assert page.count('<script>') == page.count('</script>'), 'script 标签不配对!'
+open(OUT, 'w', encoding='utf-8').write(page)
+print('生成 %s  %.0f KB' % (OUT, len(page) / 1024))

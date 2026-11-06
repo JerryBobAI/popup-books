@@ -1,0 +1,19 @@
+# 渲染中间件与成片：大件留在 ~/Downloads/立体书/，见 README
+*/film/frames/
+*/film/preview/
+*/film/cover/
+*/film/*.wav
+*/film/timeline.txt
+*/film/plan.json
+*/out/
+*/dist/
+*/stems/
+*/shots/
+*/refs/
+*/assets_src/
+*/voice_out/
+*.mp4
+
+.DS_Store
+__pycache__/
+*.pyc
