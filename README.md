@@ -1,13 +1,14 @@
 # popup-books · 立体书房
 
-两本纸艺立体书（《坐井观天》《日月潭的一天》）的网页版 + 翻页式藏书目录册 `index.html`。
+纸艺立体书的网页版书架 + 翻页式藏书目录册 `index.html`（现藏 5 本：坐井观天 / 日月潭的一天 / 日月潭旋转木马 / 达芬奇手稿 / 望庐山瀑布）。
 
 打开 `index.html` 即是书房首页：左右两本合着的书，单击翻页、双击开书。
 
 ## 目录
 
 ```
-index.html                书房目录册（由 tools/build_flip_index.py 生成，纯 CSS 无 WebGL）
+index.html                书房目录册（由 tools/build_flip_index.py 生成）
+                          书本与翻页是纯 CSS；书桌层是内联 three.js（见下「书桌 3D 层」）
 tools/
   build_flip_index.py     生成 index.html
   check_flip.py           全流程自检（翻页 / 缩放 / 进书 / 返回）
@@ -15,7 +16,7 @@ tools/
   make_flat_covers.py     合成两本书的平面封面 → tools/covers/
   inject_back.py          给书页注入「‹ 书房」返回按钮 + 开场黑场（幂等）
   shot_riyuatan.py        日月潭页面截图验证
-坐井观天/
+01-坐井观天/
   坐井观天.html           可玩的单文件书（自包含，9.3 MB）
   src/                    story.js 等书的源码
   assets/                 build.py 用的成品素材
@@ -24,8 +25,29 @@ tools/
   film/cues.json          镜头与机关时机
   assets_map.json         素材映射
   *.md                    剧情文档与生图提示词
-日月潭/                   同上
+02-日月潭/                同上（其余 02-日月潭_旋转木马 / 03-达芬奇手稿 / 04-望庐山瀑布 同构）
 ```
+
+## 书桌 3D 层
+
+目录册的桌面**不是 CSS 渐变仿制品**：`index.html` 底部有一块固定画布 `#desk3d`，内联了 popup-studio 引擎同款 three.js（r128），并原样复用 `engine.js` 的 `deskTex()` / `deskProps()` / 台灯 / 阴影配方——木纹桌面、马克杯、铅笔、纸星星、丝带、浮尘、蒸汽与小书本页面**同源**。CSS 大书本叠在画布之上。
+
+**书本厚度只用与书面共面的页缘窄带**（底缘一条纸页堆叠纹），不做立体侧缘：`rotateX/rotateY` 立起来的片子在 `#stage`（3.16·pw）与 `#book`（1400px）两层 perspective 下会被放大 ~2× 并绕变形原点甩出书外，就是那两片凸出来的白片；这个俯角下真实侧缘只有 3–4px，不做反而干净。
+
+**页角只能切 2–3px**（小书本的页角本来也基本是方的）：`.face` 的外角切到 14px 时，纸页底边变成圆弧，而下面那条页缘带是直的，两者之间会裂开一道楔形缝——改圆角必须同时看底边。
+
+厚度**按实际张数分配**：`render()` 每翻一页写 `--fr-l` / `--fr-r`（左右两叠占整本厚度的比例，`.22` 是两块封板本身的厚度，其余按张数分），`.edge-f` 的高度跟着这两个变量走并带 `.85s` 过渡，所以翻页时能看见纸从右叠挪到左叠。合上态右叠 = 1，翻到最后一页时反过来。左半块只在摊开态存在，出现要等左页落定（延迟 `.6s`），消失则立刻——否则会浮在还没纸的空书位上。
+
+两边是同一台虚拟相机的两种投影，每帧从 CSS 侧读同一组参数（`yawC` / `polC` / `viewScale`）驱动 three 相机，所以拖视角、滚轮缩放时桌面与水杯的透视永远跟书一致：
+
+```
+CSS  perspective = 3.16·pw 像素      ⇒  three 焦距 f = 3.16·pw 像素
+世界 1 单位 = pw 像素                 ⇒  相机距离 = 3.16 / viewScale
+```
+
+`--pw` 由 `#book.offsetWidth/2` 实测（自定义属性 `min()` 在 `getComputedStyle` 里不解析成 px）。书本投影用「只投影不显色」的替身盒（`colorWrite: false` + `castShadow`）投到桌面，开合时跟着缩放。老设备没有 WebGL 时画布自动隐掉，书本照常可翻。
+
+代价：`index.html` 因内联 three.js 由 ~700 KB 涨到 ~1.27 MB（仍是单文件、离线可用）。
 
 ## 重建
 
@@ -68,4 +90,6 @@ python3 tools/check_audio.py        # 期望末行「声音自检通过」
 #pose { transform: rotateX(var(--tilt)) rotateZ(var(--yaw)); }
 ```
 
-`--tilt` = 极角 `pol` 本身（`.86rad = 49.27°`），**不是** `90−pol`；横向环绕是 `rotateZ`（书在自身平面内转），**不是** `rotateY`。改错会让书顶边多倾 6.4°、纵深压缩差 16%。见 memory `popup-studio-build-lessons.md`。
+`--tilt` = **俯角 `90° − pol`**（`.86rad = 49.27°` → `40.73°`）。这里是极角，极角从竖直轴量起；直接写极角会陡 8.5°，俯视感过强——2026-11-07 用户实拍对比证伪了旧结论（旧版 README 写的「tilt = pol 本身」已废）。横向环绕是 `rotateZ`（书在自身平面内转），**不是** `rotateY`。
+
+三维相机那边不要跟着「修」：`placeCam()` 里 `polC` 仍是引擎原值 `.86`，两边靠上面那条透视换算对齐，改一个必须同步改另一个。
