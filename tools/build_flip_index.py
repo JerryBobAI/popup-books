@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""生成 <repo>/index.html —— 翻页式藏书目录册(纯 CSS,无 WebGL)
+"""生成 <repo>/index.html —— 翻页式藏书目录册
+书本/翻页是纯 CSS; 书桌层(木纹桌面/茶杯/纸星星/铅笔/丝带/灯光/阴影)由页面底部的
+three.js 画布渲染——直接复用 popup-studio 引擎 engine.js 的同一份 deskTex()/deskProps()
+配方, 保证与小书本页面逐像素同源(2026-11-07 用户裁决「跟小书本一样」)。
 封面图:从两本书网页版截取的合书封面(裁掉上下 UI 条),存于 tools/covers/
 路径全部相对本文件推导,仓库搬家不用改代码。
 """
@@ -10,6 +13,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CV = ROOT / 'tools' / 'covers'
 OUT = str(ROOT / 'index.html')
+# 引擎同款 three.js 运行时(与 popup-studio build.py 用的是同一个文件)
+THREE_JS = pathlib.Path.home() / '.popup-studio' / 'node_modules' / 'three' / 'build' / 'three.min.js'
 
 # 固定顺序的老书放这里；新书自动按完成时间追加在后面，不用改脚本。
 # 2026-11-06 起 ORDER 补全全部在架书（发布序）——mtime 排序会因 rebuild 刷乱
@@ -118,7 +123,7 @@ PAGE = r'''<!DOCTYPE html>
   #head {
     position: fixed; top: 30px; left: 0; right: 0; text-align: center;
     pointer-events: none;
-    /* 全屏桌面(#desk)加入后,iPad WebKit 的合成序会把无 z-index 的 fixed 层压在
+    /* 全屏桌面层(#desk3d 画布 / #vig 暗角)加入后,iPad WebKit 的合成序会把无 z-index 的 fixed 层压在
        #stage(filter/3D 合成上下文)之下 → 标题消失;显式 z-index 拉到场景之上 */
     z-index: 5;
   }
@@ -133,9 +138,10 @@ PAGE = r'''<!DOCTYPE html>
   /* ===== 册子(双页摊开 + 立体姿态,同书本视角: az=0 正前 · pol .86 ≈ 俯视41° · 长焦) ===== */
   #stage {
     /* 透视强度对齐小书: 小书展开态 roundtrip dist=3.159 / 书宽 2.0 = 1.58;
-       CSS 侧同理 P = 1.58 × 书宽(2·pw) = 3.16·pw */
+       CSS 侧同理 P = 1.58 × 书宽(2·pw) = 3.16·pw。
+       书本投影不在这里画: 桌面画布用引擎台灯给隐形代理体投真阴影, 伪 drop-shadow 已删 */
+    position: relative; z-index: 2;
     perspective: calc(var(--pw) * 3.16);
-    filter: drop-shadow(0 34px 44px rgba(0,0,0,.55));
     transform: translateY(1.5vh);
     transition: transform .18s ease-out;
   }
@@ -168,10 +174,14 @@ PAGE = r'''<!DOCTYPE html>
   }
   .page.flipped { transform: rotateY(-180deg); }
   .page.turning { z-index: 30 !important; }
+  /* 翻动中的纸近乎侧对视线，.face 那圈 1px 内描边会被抗锯齿糊成点阵虚线 → 这 0.85s 内不画 */
+  .page.turning .face { box-shadow: none; }
   .face {
     position: absolute; inset: 0; overflow: hidden;
     backface-visibility: hidden; -webkit-backface-visibility: hidden;
-    border-radius: 6px 14px 14px 6px;
+    /* 页角只能切很浅(小书本的页角基本是方的): 外角切 14px 时纸页底边是弧的,
+       而下面那条页缘带是直的, 两者之间会裂开一道楔形缝(2026-11-07 用户截图) */
+    border-radius: 2px 3px 3px 2px;
     box-shadow: inset 0 0 0 1px rgba(60,42,24,.25);
   }
   .face.back {
@@ -179,7 +189,7 @@ PAGE = r'''<!DOCTYPE html>
     background:
       repeating-linear-gradient(0deg, rgba(120,100,70,.05) 0 1px, transparent 1px 4px),
       linear-gradient(90deg, #e9dfc6, #e2d6b8 60%, #d9cba8);
-    border-radius: 14px 6px 6px 14px;
+    border-radius: 3px 2px 2px 3px;
     display: flex; align-items: center; justify-content: center;
   }
   .face.back::after {
@@ -266,13 +276,10 @@ PAGE = r'''<!DOCTYPE html>
     /* duration 7.5s 补偿端点放大(位移 2.25pw): 速度 2.25/4.17 = 0.54pw/s 与引擎观感一致 */
     animation: coverSheen 7.5s linear infinite;
   }
-  #pose.open > .sheen { /* 翻开态: 光带横扫整个摊开跨页(2026-11-07 三轮裁决——用户确认翻开态
-     必须有扫光,「范围错」是要修范围不是删功能)。全宽 2pw 盒: 图 250%=5pw, 位移 P125→-25
-     合计 4.5pw, 端点全出画面(中心 -1.25pw / 3.25pw); duration 15s → 横穿段 8.33s,
-     速度 4.5/8.33 = 0.54pw/s 与封面态完全同速 */
-    left: calc(50% - var(--pw)); width: calc(var(--pw) * 2);
-    animation-duration: 15s;
-  }
+  /* 翻开态与翻页过程中一律没有扫光：引擎条件是 leaves[0].theta < .05,
+     即只有合着的封面才扫光。点击翻页瞬间 cur 变 >0 → #pose.open，
+     光带当场消失（2026-11-07 用户裁决「翻页后就不应该有扫光了」）。 */
+  #pose.open > .sheen, #pose.flipping > .sheen { visibility: hidden; }
   @keyframes coverSheen {
     /* 引擎真值: offset .9→-.9 + ClampToEdge → 光带横穿(左→右) + 消失呼吸,
        不是匀速循环(旧版全程位移,横穿占比过高,显得太快 — 2026-11-07 用户实测对比)。
@@ -282,131 +289,55 @@ PAGE = r'''<!DOCTYPE html>
     77.8%, 100% { background-position: -25% 0; }
   }
   @media (prefers-reduced-motion: reduce) { #pose > .sheen { animation: none; opacity: 0; } }
-  /* 桌面: 复刻小书引擎 deskTex() 观感(2026-11-07 用户裁决「跟小书本一样」)。
-     质感对齐实测: 底色 #5E3C26 系整体提亮偏红(小书受台灯实照,均色 ~#6e4a34);
-     板缝小书=世界 1.17 单位一条 ≈ 屏幕近处 300px+ (第一版 96px 太密被否);
-     纤维纹 3px 周期细腻横绸感。整体均匀亮无强暗罩。
-     在 #pose 内与书同平面延伸,拖视角桌面跟书一体转动;translateZ(-1px) 垫书底。
-     inset 负值必须够大: 顶边投影落屏内会被 #stage drop-shadow 描出横贯暗晕;
-     左右 -95%——rotateX 后仰远端投影收窄(近大远小),不够宽则上部两角露黑底 */
-  #desk {
-    position: absolute; inset: -260% -95% -80%;
-    transform: translateZ(-1px);
+  /* ===== 书桌层: 3D 画布(引擎同源) =====
+     2026-11-07 用户裁决「桌面纹理/茶杯视角/道具跟小书本完全一样」:
+     桌面不再用 CSS 渐变近似, 由页面底部 #desk3d 画布直接渲染 popup-studio 引擎
+     engine.js 的 deskTex()/deskProps()/台灯/相机(同一份配方), CSS 大书本叠在画布之上。
+     这里只留画布定位、引擎 GRADE 暗角的 CSS 近似, 以及书本厚度。 */
+  #desk3d {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    z-index: 0; pointer-events: none;
+  }
+  /* 引擎后处理 GRADE: vig .42 / smoothstep(.28,.9) 的屏幕暗角, 用 CSS 近似 */
+  #vig {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: radial-gradient(122% 116% at 50% 50%, rgba(0,0,0,0) 27%, rgba(0,0,0,.10) 62%, rgba(0,0,0,.24) 100%);
+  }
+  /* ===== 书本厚度(对齐小书引擎的纸页堆叠) =====
+     引擎世界单位: 书宽 1.0; 上封面边 .012 + 纸页 .060 + 底封板 .012 → 总厚 .084。
+     ⚠ 这里只做 CSS 平面能正确表达的部分——底缘共面窄带。
+       底缘带与书面共面, 自带 cos(tilt) 压缩, 方向和比例都对;
+       侧缘一律不做立体面: 绕页缘 rotateY/rotateX 立起来的片子在双层 perspective
+       (#stage 3.16pw + #book 1400px)下会被放大 ~2× 并绕 left/top 原点甩出书外——
+       就是 2026-11-07 截图里右上/右下那两片白片。真实侧缘在这个俯角下只有 3-4px,
+       不做反而干净(小书实拍同样几乎看不到侧边)。 */
+  .bk-block {
+    position: absolute; top: 0; bottom: 0; width: 50%;
+    pointer-events: none;
+    /* 翻页时纸叠本身不动, 厚度必须全程都在(2026-11-07 用户: 「翻页过程中书本厚度没了」)。
+       只有左半块例外: 它只在摊开态存在, 出现要等左页落定, 否则会浮在还没纸的空书位上;
+       消失则立刻(合上时左页一抬走, 那一叠就不在了)。 */
+    transition: opacity .2s ease .6s;
+  }
+  .blk-r { left: 50%; }   /* 合上时摊开的书就剩右半, 书页块始终在 */
+  .blk-l { left: 0; }
+  #book.closed .blk-l { opacity: 0; transition: opacity .2s ease 0s; }
+  .bk-block i { position: absolute; display: block; }
+  /* 前缘(朝读者): 书口纸页堆叠。深色底封板 + 浅色封面板 + 中间横向细线纸页纹。
+     高度按实际张数分: --fr-l / --fr-r 是左右两叠占整本书厚度的比例(render() 每翻一页更新,
+     翻页动画期间同步过渡), 所以左叠随翻阅变厚、右叠变薄; 最低留 .22 = 两块封板本身的厚度。 */
+  .edge-f {
+    left: 0; top: 100%; width: 100%;
+    height: calc(var(--pw) * .032 * var(--fr, 1));
+    transition: height .85s cubic-bezier(.42,.05,.3,1);
     background:
-      /* 屏幕四角 vignette(引擎渲染整帧自带暗角, bottom 实测要再暗 ~20) */
-      radial-gradient(105% 100% at 50% 52%, rgba(20,10,4,0) 45%, rgba(20,10,4,.42) 100%),
-      radial-gradient(62% 46% at 30% 16%, rgba(255,196,106,.1) 0%, rgba(255,196,106,0) 70%),
-      repeating-linear-gradient(0deg, rgba(40,22,12,.12) 0 2px, transparent 2px 5px),
-      repeating-linear-gradient(1.5deg, rgba(150,100,60,.1) 0 2px, transparent 2px 7px),
-      repeating-linear-gradient(0deg, rgba(30,16,8,.42) 0 3px, transparent 3px 340px),
-      /* 底色回引擎真值 #5E3C26(94,60,38); 光池梯度按小书实拍取色:
-         书旁中部 (116,76,49)、四角 (88,56,35) — 台灯照亮书区、角落快速衰减 */
-      radial-gradient(100% 42% at 50% 70%, #8a5c38 0%, #754c2e 32%, #5e3c26 58%, #462c16 100%);
+      linear-gradient(180deg, #bca77e, #a58e66) bottom / 100% 16% no-repeat,
+      linear-gradient(180deg, #d8c8a3, #c6b48d) top / 100% 16% no-repeat,
+      repeating-linear-gradient(180deg, #f6edd8 0 1.6px, #eadfc2 1.6px 2.6px, #dbceac 2.6px 3.6px);
   }
-  /* ---- 桌上道具(小书 deskProps 同款氛围: 丝带书签/铅笔/纸星星/茶杯热气) ----
-     全部 pointer-events:none;贴桌面件与书共面 translateZ(-.9px)(desk 之上书之下),
-     拖视角跟书一体转动;茶杯 rotateX 抵消后仰立起来(translateZ 抬半高使杯底落桌面) */
-  .prop { position: absolute; pointer-events: none; }
-  #ribbon {
-    left: calc(50% - 570px); top: calc(50% - 160px); width: 34px; height: 235px;
-    transform: rotate(24deg) translateZ(-.9px);
-    background: linear-gradient(90deg, #9c302b, #b8423a 45%, #872724);
-    border-radius: 4px; box-shadow: 0 5px 12px rgba(0,0,0,.3);
-  }
-  #ribbon::before {
-    content: ""; position: absolute; bottom: 0; left: 0; width: 100%; height: 20px;
-    background: linear-gradient(90deg, #872724, #9c302b);
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 58%, 0 100%);
-  }
-  #pencil {
-    left: calc(50% - 575px); top: calc(50% + 120px); width: 185px; height: 14px;
-    transform: rotate(-28deg) translateZ(-.9px);
-    background: linear-gradient(90deg, #e8a0a8 0 20px, #c9d3dc 20px 28px, #f2c94c 28px 90%, #dcac33);
-    border-radius: 3px 5px 5px 3px; box-shadow: 0 4px 9px rgba(0,0,0,.28);
-  }
-  #pencil::before {
-    content: ""; position: absolute; left: -25px; top: 0; width: 25px; height: 100%;
-    background: linear-gradient(#ecdcbd, #d3ba8a);
-    clip-path: polygon(100% 0, 100% 100%, 0 50%);
-  }
-  #pencil::after {
-    content: ""; position: absolute; left: -7px; top: 38%; width: 8px; height: 24%;
-    background: #4a4a4a; clip-path: polygon(100% 0, 100% 100%, 0 50%);
-  }
-  .star {
-    width: 62px; height: 62px;
-    background: linear-gradient(150deg, #f6dd96, #dcae50);
-    clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
-  }
-  .star.s1 { left: calc(50% + 400px); top: calc(50% + 150px); transform: rotate(12deg) translateZ(-.9px); }
-  .star.s2 {
-    left: calc(50% + 520px); top: calc(50% + 110px); width: 42px; height: 42px;
-    transform: rotate(-18deg) translateZ(-.9px);
-    background: linear-gradient(150deg, #f0e9d4, #d8cdab);
-  }
-  .star.s3 { left: calc(50% + 465px); top: calc(50% + 245px); width: 52px; height: 52px; transform: rotate(40deg) translateZ(-.9px); }
-  #tea { /* 立式马克杯, 照抄引擎 mug 的屏幕投影(小书实拍实测口径, 并排对比校准):
-    杯径 0.17pw; 杯口椭圆比 0.49(斜投影实测); 杯口椭圆高 .0833pw + 可见侧壁 1.3×椭圆高
-    → 屏幕总高 .192pw。⚠ rotateX(-tilt) 抵消书后仰会把元素竖直压 ×cos(40.7°)=.758 —
-    所有竖直尺寸已预除 .758(总高 .253pw), 压缩后回到目标屏幕口径。
-    rotate(-5deg) = 引擎杯在画面右侧的斜投影倾角(竖直线向消失点收) */
-    left: calc(50% + 430px); top: calc(50% - var(--pw) * .28);
-    width: calc(var(--pw) * .17); height: calc(var(--pw) * .253);
-    transform: translateZ(calc(var(--pw) * .1265)) rotateX(calc(var(--tilt) * -1)) rotate(-5deg); /* 高/2 抬起, 杯底贴桌面 */
-    /* 本体透明; 绘制序: ::before 杯身(下) → 子元素 .handle/.steam → ::after 杯口(上) */
-  }
-  #tea::before { /* 杯身: 圆锥台侧面(下径.075/上径.085 → 底部收窄 3%)+红环带+蓝星排 (下层);
-    顶=杯口椭圆中心线(21.7%)。红环带在贴图 34-44% → 投影 27-35%(紧贴杯口椭圆下缘, 与小书实拍一致);
-    白瓷 F4EBDA 受台灯暖照实测 (229,201,165) — 中央偏左高光(灯在左上), 两侧压暗显圆柱 */
-    content: ""; position: absolute; left: 1.5%; right: 1.5%; top: 21.7%; bottom: 0;
-    border-radius: 8% 8% 24% 24% / 6% 6% 18% 18%;
-    clip-path: polygon(0 0, 100% 0, 97% 100%, 3% 100%);
-    background:
-      radial-gradient(circle, rgba(36,48,94,.85) 0 1.8px, transparent 2.6px),
-      linear-gradient(180deg, transparent 0 26%, rgba(214,116,88,.95) 26% 37%, transparent 37%),
-      /* 圆柱高光竖条(灯在左上→偏左) + 底渐变: 两侧暗带拉开对比才「鼓」 */
-      linear-gradient(90deg, transparent 28%, rgba(255,252,240,.45) 36% 46%, transparent 58%),
-      linear-gradient(90deg, #b7a480, #e6d9ba 20%, #f4e9cc 42%, #efe3c4 60%, #d3c19e 82%, #a89268);
-    background-size: 12.5% 12.5%, 100% 100%, 100% 100%, 100% 100%;
-    background-position: 8% 55%, 0 0, 0 0, 0 0;
-    background-repeat: repeat-x, no-repeat, no-repeat, no-repeat;
-    box-shadow: 0 16px 22px rgba(0,0,0,.42);
-  }
-  #tea::after { /* 杯口椭圆(白瓷沿+茶水液面), 比例 0.49 = 高 .0833pw / 宽 .17pw。
-    液面颜色按小书实拍 (203,146,93) 暖褐金(材质色 8A4A22 被灯光照亮的渲染结果), 不是深褐;
-    白沿收细(引擎杯口白环只有 ~6% 口径宽, 厚了像盖着盖子) */
-    content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 43.4%;
-    background:
-      /* 液面缩到 84% 口径嵌在杯内(前缘留 ~11% 盒高白内壁=深度感, 后缘贴后沿), 中心略上移 */
-      radial-gradient(ellipse 42% 42% at 50% 47%, #dcac74 0%, #cb925d 50%, #a5713f 62%, rgba(165,113,63,0) 63%),
-      /* 杯口沿+内壁: 后沿窄亮白 → 内壁阴影渐亮 → 前沿白; 透明终点必须有(越界延续末色标=涂实色横幅) */
-      radial-gradient(ellipse 50% 50% at 50% 50%, #fff6e2 0 12%, #e3d6b9 45% 80%, #f2e6ca 96%, rgba(242,230,202,0) 100%);
-  }
-  #tea .handle { /* C 形把手: 引擎 Torus(.04,.011,π) 投影宽被 rotation.y=-34° 压缩(×cos34°≈.83)
-    → 外径 .085pw(=杯径 50%, 并排对比实测 0.47 吻合), 环心钉杯身右缘中部。
-    height 同样预除 .758(→.112pw), rotateX 压缩后显示为圆; mask 椭圆跟随盒形, 正好补圆 */
-    position: absolute; left: calc(100% - var(--pw) * .0425); top: calc(var(--pw) * .139);
-    width: calc(var(--pw) * .085); height: calc(var(--pw) * .112);
-    background: conic-gradient(from 0deg, #f4ebda 0 180deg, rgba(244,235,218,0) 180deg);
-    -webkit-mask: radial-gradient(ellipse 50% 50% at 50% 50%, transparent 0 56.5%, #000 57% 99%, transparent 100%);
-    mask: radial-gradient(ellipse 50% 50% at 50% 50%, transparent 0 56.5%, #000 57% 99%, transparent 100%);
-  }
-  #tea .steam { /* 引擎蒸汽: 从杯口上方升 .35pw(屏幕口径), 竖直尺寸预除 .758 补 rotateX 压缩 */
-    position: absolute; left: 50%; top: calc(var(--pw) * -.58);
-    width: calc(var(--pw) * .1); height: calc(var(--pw) * .53); pointer-events: none;
-  }
-  #tea .steam::before, #tea .steam::after {
-    content: ""; position: absolute; bottom: 0; width: 30%; height: 78%; border-radius: 50%;
-    background: rgba(255,250,240,.38); filter: blur(5px);
-    animation: steamUp 3.4s ease-in-out infinite;
-  }
-  #tea .steam::after { left: 56%; height: 60%; animation-delay: 1.5s; }
-  @keyframes steamUp {
-    0%   { transform: translateY(16px) scaleX(.75); opacity: 0; }
-    35%  { opacity: .8; }
-    100% { transform: translateY(-46px) scaleX(1.2); opacity: 0; }
-  }
-  @media (prefers-reduced-motion: reduce) { #tea .steam::before, #tea .steam::after { animation: none; opacity: 0; } }
+  /* 只有书的外角是圆的, 书缝那端必须保持方角 */
+  .blk-l .edge-f { border-bottom-left-radius: 3px; --fr: var(--fr-l, 1); }
+  .blk-r .edge-f { border-bottom-right-radius: 3px; --fr: var(--fr-r, 1); }
   /* ---- 封底 ---- */
   .album-back-face {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
@@ -467,7 +398,9 @@ PAGE = r'''<!DOCTYPE html>
 </head>
 <body>
 <div id="head"><b>立体书房</b><small>藏 书 目 录 · 单 击 翻 页 · 双 击 开 书</small></div>
-<div id="stage"><div id="pose"><i id="desk"></i><i id="ribbon" class="prop"></i><i id="pencil" class="prop"></i><i class="prop star s1"></i><i class="prop star s2"></i><i class="prop star s3"></i><div id="tea" class="prop"><i class="steam"></i><i class="handle"></i></div><i class="sheen"></i><div id="book"></div></div></div>
+<canvas id="desk3d" aria-hidden="true"></canvas>
+<div id="vig" aria-hidden="true"></div>
+<div id="stage"><div id="pose"><i class="sheen"></i><div id="book"><div class="bk-block blk-l"><i class="edge-f"></i></div><div class="bk-block blk-r"><i class="edge-f"></i></div></div></div></div>
 <div class="navbar">
   <button class="nav" id="prev">‹</button>
   <div id="dots"></div>
@@ -480,6 +413,7 @@ PAGE = r'''<!DOCTYPE html>
 <div id="fade"></div>
 <div id="seal">藏书 · 立体书室</div>
 <div id="bootFade"></div>
+<script>__THREE__</script>
 <script>
 'use strict';
 const BOOKS = __BOOKS__;
@@ -675,6 +609,10 @@ function render(keep) {
       (i === cur || i === cur - 1 || (keep && keep.indexOf(i) >= 0)) ? 'visible' : 'hidden';
   });
   book.classList.toggle('closed', cur === 0);
+  // 厚度按实际张数分配: 翻过的纸叠在左, 没翻的叠在右; .22 是两块封板本身的厚度, 剩下按张数分
+  const leaves = Math.max(1, N - 1);
+  book.style.setProperty('--fr-l', (.22 + .78 * Math.min(cur, leaves) / leaves).toFixed(4));
+  book.style.setProperty('--fr-r', (.22 + .78 * Math.max(0, leaves - cur) / leaves).toFixed(4));
   document.getElementById('prev').classList.toggle('off', cur === 0);
   document.getElementById('next').classList.toggle('off', cur === N - 1);
   dots.innerHTML = '';
@@ -696,11 +634,14 @@ function go(n) {
   // 另一张(马上要离开可见集的那页)陪到最后一起收,不会翻到一半先消失。
   const keep = [cur - 1, cur].filter(function (i) { return i >= 0 && i < N; });
   moving.classList.add('turning');
+  // 扫光只在合着的封面停下时才有, 动画一开就收(纸页厚度不受影响, 全程都在)
+  pose.classList.add('flipping');
   cur = n;
   pose.classList.toggle('open', cur > 0);
   render(keep);
   setTimeout(function () {
     moving.classList.remove('turning');
+    pose.classList.remove('flipping');
     render();
     animating = false;
   }, 880);
@@ -838,6 +779,239 @@ var bootFade = document.getElementById('bootFade');
 function bootHide() { bootFade.style.opacity = '0'; }
 if (document.readyState === 'complete') bootHide();
 else { addEventListener('load', bootHide); setTimeout(bootHide, 2500); }
+
+/* ================= 书桌 3D 层 =================
+   复用 popup-studio 引擎 engine.js 的同一份配方(deskTex / deskProps / 台灯 / 相机):
+   桌面木纹、茶杯、铅笔、纸星星、丝带、浮尘、蒸汽与小书本页面同源——不是 CSS 仿制品。
+   CSS 大书本叠在本画布之上; 每帧从 CSS 侧读同一组视角参数(yawC/polC/viewScale),
+   两边就是同一台相机的两种投影, 所以桌面的透视和水杯的视角永远跟书一致。
+   透视换算(2026-11-07): CSS perspective = 3.16·pw 像素 ⇒ 焦距 f = 3.16·pw 像素、
+   世界 1 单位 = pw 像素、相机距离 = 3.16 / viewScale 世界单位。 */
+(function () {
+  var T = window.THREE, cv = document.getElementById('desk3d');
+  if (!T || !cv) return;
+  var renderer;
+  try { renderer = new T.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' }); }
+  catch (e) { cv.style.display = 'none'; return; }   // 老设备无 WebGL: 退化成纯色背景, 大书本照常
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = T.sRGBEncoding;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+
+  var scene = new T.Scene();
+  scene.background = new T.Color(0x1E1510);          // 引擎同款底色
+  scene.fog = new T.Fog(0x1E1510, 6, 14);            // 桌面远端化进底色, 屏幕四边无硬边
+  var camera = new T.PerspectiveCamera(32, 1, .05, 40);
+
+  /* ---- 引擎同款工具 ---- */
+  var clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
+  var lerp = function (a, b, t) { return a + (b - a) * t; };
+  var smooth = function (t) { return t * t * (3 - 2 * t); };
+  var rnd = function (a, b) { return a + Math.random() * (b - a); };
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function mk(w, h) { var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+  var grainTile = null;
+  function grain(g, w, h, a) {
+    if (!grainTile) {
+      grainTile = mk(128, 128);
+      var t = grainTile.getContext('2d'), d = t.createImageData(128, 128);
+      for (var i = 0; i < d.data.length; i += 4) { var v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+      t.putImageData(d, 0, 0);
+    }
+    g.save(); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = a;
+    g.fillStyle = g.createPattern(grainTile, 'repeat'); g.fillRect(0, 0, w, h); g.restore();
+  }
+  function tex(canvas) {
+    var t = new T.CanvasTexture(canvas); t.encoding = T.sRGBEncoding;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+  function radialTex(stops) {
+    var c = mk(128, 128), g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    stops.forEach(function (p) { gr.addColorStop(p[0], p[1]); });
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    return new T.CanvasTexture(c);
+  }
+  function star4(g, x, y, r, col) {
+    g.fillStyle = col; g.beginPath();
+    for (var i = 0; i < 8; i++) { var a = i * Math.PI / 4, rr = i % 2 ? r * .3 : r; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    g.closePath(); g.fill();
+  }
+  function starPts(cx, cy, R, r, n) {
+    n = n || 5; var p = [];
+    for (var i = 0; i < n * 2; i++) { var a = -Math.PI / 2 + i * Math.PI / n, rr = i % 2 ? r : R; p.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]); }
+    return p;
+  }
+  /* 桌面木纹: 引擎 deskTex() 原样(512² 底 #5E3C26, 3px 周期纤维 + 128px 板缝, 3×3 平铺) */
+  function deskTex() {
+    var c = mk(512, 512), g = c.getContext('2d'); g.fillStyle = '#5E3C26'; g.fillRect(0, 0, 512, 512);
+    var r = mulberry32(17);
+    for (var y = 0; y < 512; y += 3) { g.fillStyle = 'rgba(' + (r() < .5 ? '40,22,12' : '140,92,56') + ',' + (.05 + r() * .08) + ')'; g.fillRect(0, y + Math.sin(y * .05) * 2, 512, 2); }
+    for (var k = 0; k < 4; k++) { g.fillStyle = 'rgba(30,16,8,.28)'; g.fillRect(0, k * 128, 512, 2); }
+    return c;
+  }
+
+  var softTex = radialTex([[0, 'rgba(255,255,255,1)'], [.4, 'rgba(255,255,255,.4)'], [1, 'rgba(255,255,255,0)']]);
+  var fx = [];   // 每帧动画(蒸汽/浮尘), 与引擎 steamFx 同构
+
+  /* ---- 台灯/环境光/桌面(engine build() 原样) ---- */
+  var lamp = new T.SpotLight(0xFFE2B8, 1.3, 0, .62, .6, 1);
+  lamp.position.set(-1.8, 3.9, 2.5); lamp.target.position.set(.15, 0, 0);
+  lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048);
+  lamp.shadow.bias = -.0005; lamp.shadow.radius = 5;
+  lamp.shadow.camera.near = 1; lamp.shadow.camera.far = 9;
+  scene.add(lamp, lamp.target, new T.HemisphereLight(0xFFF1DC, 0x4A2E1E, .6));
+
+  var dtx = tex(deskTex()); dtx.wrapS = dtx.wrapT = T.RepeatWrapping; dtx.repeat.set(3, 3);
+  var desk = new T.Mesh(new T.PlaneGeometry(14, 14), new T.MeshStandardMaterial({ map: dtx, roughness: .75 }));
+  desk.rotation.x = -Math.PI / 2; desk.receiveShadow = true; scene.add(desk);
+
+  /* ---- 桌上道具(engine deskProps() 原样, 只去掉藏书才有的纸鹤) ---- */
+  // 茶杯
+  var mc = mk(256, 64), mg = mc.getContext('2d');
+  mg.fillStyle = '#F4EBDA'; mg.fillRect(0, 0, 256, 64);
+  mg.fillStyle = '#E8826A'; mg.fillRect(0, 22, 256, 6);
+  for (var x = 8; x < 256; x += 32) star4(mg, x, 44, 6, '#24305E');
+  grain(mg, 256, 64, .05);
+  var mug = new T.Group();
+  var body = new T.Mesh(new T.CylinderGeometry(.085, .075, .16, 32, 1, true), new T.MeshStandardMaterial({ map: tex(mc), roughness: .4, side: T.DoubleSide }));
+  var mbot = new T.Mesh(new T.CircleGeometry(.075, 32), new T.MeshStandardMaterial({ color: 0xE8DCC2 }));
+  mbot.rotation.x = -Math.PI / 2; mbot.position.y = -.079;
+  var tea = new T.Mesh(new T.CircleGeometry(.08, 32), new T.MeshStandardMaterial({ color: 0x8A4A22, roughness: .15 }));
+  tea.rotation.x = -Math.PI / 2; tea.position.y = .055;
+  var handle = new T.Mesh(new T.TorusGeometry(.04, .011, 10, 20, Math.PI), new T.MeshStandardMaterial({ color: 0xF4EBDA, roughness: .4 }));
+  handle.rotation.z = -Math.PI / 2; handle.position.x = .085;
+  body.castShadow = handle.castShadow = true;
+  mug.add(body, mbot, tea, handle); mug.position.set(1.32, .08, -.28); mug.rotation.y = -.6; scene.add(mug);
+  var steam = [];
+  for (var i = 0; i < 6; i++) {
+    var s = new T.Sprite(new T.SpriteMaterial({ map: softTex, color: 0xFFFFFF, transparent: true, depthWrite: false, opacity: 0 }));
+    scene.add(s); steam.push(s);
+  }
+  fx.push(function (dt, t) {
+    steam.forEach(function (s, i) {
+      var a = (t * .16 + i / 6) % 1;
+      s.position.set(1.32 + Math.sin(a * 5 + i) * .025, .17 + a * .35, -.28 + Math.cos(a * 4 + i) * .015);
+      s.scale.setScalar(.05 + a * .12);
+      s.material.opacity = Math.sin(a * Math.PI) * .2;
+    });
+  });
+  // 铅笔
+  var pencil = new T.Group();
+  var shaft = new T.Mesh(new T.CylinderGeometry(.013, .013, .4, 6), new T.MeshStandardMaterial({ color: 0x3E5A9A, roughness: .6 }));
+  var wood = new T.Mesh(new T.ConeGeometry(.013, .045, 6), new T.MeshStandardMaterial({ color: 0xE8C8A0 })); wood.position.y = .2225;
+  var lead = new T.Mesh(new T.ConeGeometry(.004, .014, 6), new T.MeshStandardMaterial({ color: 0x2A2A2A })); lead.position.y = .238;
+  var cap = new T.Mesh(new T.CylinderGeometry(.0135, .0135, .03, 10), new T.MeshStandardMaterial({ color: 0xE2BE6A, metalness: .6, roughness: .3 })); cap.position.y = -.215;
+  var eraser = new T.Mesh(new T.CylinderGeometry(.013, .013, .025, 10), new T.MeshStandardMaterial({ color: 0xF0A090 })); eraser.position.y = -.24;
+  pencil.add(shaft, wood, lead, cap, eraser);
+  pencil.children.forEach(function (m) { m.castShadow = true; });
+  pencil.rotation.set(0, .9, Math.PI / 2); pencil.position.set(-1.28, .014, .42); scene.add(pencil);
+  // 纸星星
+  var shape = new T.Shape();
+  starPts(0, 0, .05, .022).forEach(function (p, i) { if (i) shape.lineTo(p[0], p[1]); else shape.moveTo(p[0], p[1]); });
+  shape.closePath();
+  var sgeo = new T.ExtrudeGeometry(shape, { depth: .01, bevelEnabled: true, bevelThickness: .006, bevelSize: .006, bevelSegments: 1 });
+  [[-1.22, -.42, 0xF6D06E, .3, 1], [-1.4, -.1, 0xEE9F86, 1.2, 1], [1.25, .25, 0x9CCFB8, 2.2, 1], [1.45, -.05, 0xF6D06E, .9, 1], [-1.15, .02, 0xF6D06E, 2.8, .6]].forEach(function (d) {
+    var m = new T.Mesh(sgeo, new T.MeshStandardMaterial({ color: d[2], roughness: .7 }));
+    m.rotation.set(-Math.PI / 2, 0, d[3]); m.position.set(d[0], .002, d[1]);
+    m.scale.setScalar(d[4]); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+  });
+  // 丝带书签(从书底边探出来, 弯成 S 形)
+  var rc = mk(32, 256), rg = rc.getContext('2d');
+  rg.fillStyle = '#B8324A'; rg.beginPath();
+  rg.moveTo(0, 0); rg.lineTo(32, 0); rg.lineTo(32, 256); rg.lineTo(16, 226); rg.lineTo(0, 256);
+  rg.closePath(); rg.fill(); rg.fillStyle = 'rgba(255,255,255,.18)'; rg.fillRect(4, 0, 3, 236);
+  var rgeo = new T.PlaneGeometry(.034, .3, 1, 10), rp = rgeo.attributes.position;
+  for (var ri = 0; ri < rp.count; ri++) {
+    var ry = rp.getY(ri), ru = (ry + .15) / .3;
+    rp.setXYZ(ri, rp.getX(ri) + Math.sin(ru * 2.4) * .03, 0, -ry);
+  }
+  rgeo.computeVertexNormals();
+  var ribbon = new T.Mesh(rgeo, new T.MeshStandardMaterial({ map: tex(rc), alphaTest: .5, side: T.DoubleSide, roughness: .5 }));
+  ribbon.position.set(.06, .0015, .8); ribbon.receiveShadow = true; scene.add(ribbon);
+  // 台灯光里的浮尘
+  var N = 70, dpos = new Float32Array(N * 3), seeds = [];
+  for (var di = 0; di < N; di++) seeds.push([rnd(-1.3, 1.3), rnd(.1, 1.3), rnd(-.7, .9), rnd(0, 6.28), rnd(.2, .6)]);
+  var dg = new T.BufferGeometry(); dg.setAttribute('position', new T.BufferAttribute(dpos, 3));
+  var dust = new T.Points(dg, new T.PointsMaterial({ size: .012, map: softTex, color: 0xFFE6B8, transparent: true, depthWrite: false, blending: T.AdditiveBlending, opacity: .45 }));
+  scene.add(dust);
+  fx.push(function (dt, t) {
+    seeds.forEach(function (sd, i) {
+      dpos[i * 3] = sd[0] + Math.sin(t * .1 * sd[4] + sd[3]) * .15;
+      dpos[i * 3 + 1] = .1 + ((sd[1] + t * .015 * sd[4]) % 1.3);
+      dpos[i * 3 + 2] = sd[2] + Math.cos(t * .08 * sd[4] + sd[3]) * .1;
+    });
+    dg.attributes.position.needsUpdate = true;
+  });
+
+  /* ---- 大书本的替身: 只投影不显色(引擎里书本身是实体, 这里书是 CSS 层) ---- */
+  var proxy = new T.Mesh(new T.BoxGeometry(1, .06, 4 / 3), new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+  proxy.castShadow = true; proxy.position.set(.5, .03, 0); scene.add(proxy);
+
+  /* ---- 相机: 每帧对齐 CSS 侧的 yawC / polC / viewScale ---- */
+  var openSm = 0, tmpV = new T.Vector3(), bk = document.getElementById('book'), pwPx = 460;
+  function resize() {
+    var W = window.innerWidth, H = window.innerHeight;
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    pwPx = (bk.offsetWidth || 921) / 2;                 // CSS 世界的 1 单位 = pw 像素
+    camera.fov = 2 * Math.atan(H / (2 * 3.16 * pwPx)) * 180 / Math.PI;
+    camera.updateProjectionMatrix();
+  }
+  /* 开合进度直接读 #book 的 CSS transform 真值(合上 translateX = -pw/2, 摊开 = 0)。
+     指数插值猜的曲线跟 CSS 的 cubic-bezier(.42,.05,.3,1) 不重合, 开合中途
+     阴影替身会跑到书的轮廓外, 露一圈硬边的黑框。 */
+  function openAmount() {
+    var m = getComputedStyle(bk).transform;
+    if (!m || m === 'none') return 1;
+    var a = m.slice(m.indexOf('(') + 1, -1).split(',');
+    var dx = parseFloat(a.length === 16 ? a[12] : a[4]) || 0;
+    return clamp(1 + dx / (pwPx * .5), 0, 1);
+  }
+  function placeCam(dt) {
+    openSm = openAmount();
+    var tx = lerp(.5, 0, openSm);                       // 合上=书心 .5, 摊开=0 (引擎 cam.tx)
+    var d = 3.16 / viewScale;
+    var az = yawC, pol = polC;
+    var tgt = tmpV.set(tx, .17, .1);                    // 引擎 lookAt 点
+    camera.position.set(tgt.x + Math.sin(az) * Math.sin(pol) * d, tgt.y + Math.cos(pol) * d, tgt.z + Math.cos(az) * Math.sin(pol) * d);
+    camera.lookAt(tgt);
+    camera.updateMatrixWorld();                        // project() 用的是上一帧矩阵, 必须手动刷新
+    /* 引擎的相机瞄在书面上方 .17 处 → 书心在画面里略偏下; CSS 书被 translateY(1.5vh) 摆在屏幕中线偏下。
+       用 setViewOffset 把两个「书心屏幕位置」对齐, 否则台灯投影会比 CSS 书低一截, 像悬空的 */
+    camera.clearViewOffset();
+    var v = new T.Vector3(tx, 0, 0).project(camera);
+    var sy = (1 - v.y) / 2 * window.innerHeight;
+    var want = window.innerHeight * .5 + .015 * window.innerHeight;
+    camera.setViewOffset(window.innerWidth, window.innerHeight, 0, sy - want, window.innerWidth, window.innerHeight);
+    // 阴影替身跟随开合
+    proxy.scale.x = lerp(1, 2, openSm);
+    proxy.position.x = lerp(.5, 0, openSm);
+  }
+
+  addEventListener('resize', resize);
+  resize();
+
+  var prev = performance.now(), t = 0;
+  (function loop(now) {
+    requestAnimationFrame(loop);
+    now = now || performance.now();
+    if (document.hidden) { prev = now; return; }
+    var dt = Math.min(.05, Math.max(.001, (now - prev) / 1000)); prev = now; t += dt;
+    placeCam(dt);
+    for (var i = 0; i < fx.length; i++) fx[i](dt, t);
+    renderer.render(scene, camera);
+  })(prev);
+
+  window.__desk = { scene: scene, camera: camera, renderer: renderer, proxy: proxy, lamp: lamp };  // 调试钩子
+})();
 </script>
 </body>
 </html>
@@ -849,6 +1023,10 @@ books_js = '[' + ','.join(
     for b in BOOKS
 ) + ']'
 page = PAGE.replace('__COVERS__', COVERS_JS).replace('__BOOKS__', books_js)
+# 书桌 3D 层: 内联引擎同款 three.js 运行时(与 popup-studio build.py 同一个 r128 文件)
+three_js = THREE_JS.read_text(encoding='utf-8')
+assert '</script' not in three_js.lower(), 'three.min.js 里出现 </script> 片段, 不能直接内联'
+page = page.replace('__THREE__', three_js)
 assert page.count('<script>') == page.count('</script>'), 'script 标签不配对!'
 open(OUT, 'w', encoding='utf-8').write(page)
 print('生成 %s  %.0f KB' % (OUT, len(page) / 1024))
