@@ -1,0 +1,32 @@
+{
+ "narrator": "旁白",
+ "carousel": {
+  "cue": {
+   "1": ["S1-02", 0.2],
+   "2": ["S2-02", 0],
+   "3": ["S3-02", 0],
+   "4": ["S4-01", 0],
+   "5": ["S5-02", 0.2]
+  }
+ },
+ "en": {
+  "S0-01": "Sun Moon Lake is still asleep in the morning mist. Today, follow the little egret Yu'er and play all day long.",
+  "S1-01": "In the early morning, Sun Moon Lake is still asleep in thin mist. The mountains surround it gently, like a circle of good friends.",
+  "S1-02": "From the reeds hops out a little white egret.",
+  "S1-03": "I'm Yu'er! Want to play with me today?",
+  "S2-01": "The sun climbs over the mountaintop and rubs its eyes. The morning mist is pulled away like a blanket.",
+  "S2-02": "The lake water turns golden all at once.",
+  "S2-03": "Off we go!",
+  "S3-01": "In the heart of the lake there is a tiny island. It's called Lalu Island, like a little green button.",
+  "S3-02": "The bamboo raft rows slowly around it, one full circle.",
+  "S3-03": "A water bird skims right over the lake, whoosh!",
+  "S4-01": "At noon, a dark cloud drifts over. Pit-a-pat, a sudden rain begins to fall.",
+  "S4-02": "The rain stops just as it pleases, and the cloud sneaks away.",
+  "S4-03": "The lake surface sparkles, as if someone scattered bits of silver.",
+  "S4-04": "Phew — all dry now!",
+  "S5-01": "Dusk dyes the lake orange. At night, the moon peeks out from behind the mountain.",
+  "S5-02": "Fireflies carry their little lanterns, flying here and there.",
+  "S5-03": "Good night, Sun Moon Lake. See you tomorrow!",
+  "S5-04": "Good night, little friend. Have a sweet dream."
+ }
+}
