@@ -11,8 +11,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CV = ROOT / 'tools' / 'covers'
 OUT = str(ROOT / 'index.html')
 
-# 固定顺序的老书放这里；新书自动按完成时间追加在后面，不用改脚本
-ORDER = ['坐井观天', '日月潭的一天']
+# 固定顺序的老书放这里；新书自动按完成时间追加在后面，不用改脚本。
+# 2026-11-06 起 ORDER 补全全部在架书（发布序）——mtime 排序会因 rebuild 刷乱
+# 顺序（三本老书一起 rebuild 后新书区顺序反转过一次），不再依赖。
+ORDER = ['坐井观天', '日月潭的一天', '达芬奇的手稿', '望庐山瀑布', '日月潭的一天·旋转木马']
 
 
 def page_count(d):
@@ -34,14 +36,19 @@ def discover():
         if not d.is_dir() or d.name.startswith('.') or d.name in ('tools', 'node_modules'):
             continue
         htmls = [p for p in d.glob('*.html') if p.stem != 'index']
+        dist = d / 'dist'
+        if not htmls and dist.is_dir():
+            # 引擎版书(旋转木马等):发布件在 dist/,书房上架离线版(排除渲染用 film 与走 CDN 的 carousel)
+            htmls = [p for p in dist.glob('*.html') if p.stem not in ('film', 'carousel')]
         if len(htmls) != 1:
             continue
         h = htmls[0]
         n = page_count(d)
+        car = h.parent.name == 'dist'
         out.append({
-            'title': h.stem,
-            'sub': '一本会站起来的纸艺立体书 · %s 个跨页' % (n or 5),
-            'file': '%s/%s' % (d.name, h.name),
+            'title': h.stem.replace('_', '·'),
+            'sub': '旋转木马立体书 · 绕着书脊转一圈' if car else '一本会站起来的纸艺立体书 · %s 个跨页' % (n or 5),
+            'file': str(h.relative_to(ROOT)),
             'dir': d,
             'mtime': h.stat().st_mtime,
         })
@@ -64,7 +71,9 @@ for b in BOOKS:
             art = b['dir'] / 'assets' / 'cover.png'
         shot = CV / ('cover_shot_%s.png' % b['title'])
         if art.exists():
-            mfc.ensure(b['title'], str(art), str(shot if shot.exists() else art), str(cov))
+            car = '旋转木马' in b['sub']
+            mfc.ensure(b['title'], str(art), str(shot if shot.exists() else art), str(cov),
+                       sub=b['sub'], tip='·  转 一 圈  ·' if car else '·  翻 开 它  ·')
         else:
             sys.exit('缺封面且找不到主画：%s' % b['title'])
     b['img'] = str(cov)
@@ -88,17 +97,18 @@ COVERS_JS = '[' + ','.join("'data:image/jpeg;base64,%s'" % e for e in encoded) +
 PAGE = r'''<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>立体书房 · 藏书目录</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   /* --pw 对齐小书: 小书书宽 2.0 世界单位 vs 视野宽 2.005 = 横向占屏 ~100%(实测 cam.dist=2.053 fov=32) */
-  :root { --pw: min(32vw, 52vh, 470px); --tilt: 49.27deg; --yaw: 0deg; }
+  :root { --pw: min(32vw, 52vh, 470px); --tilt: 40.73deg; --yaw: 0deg; }
   html, body { height: 100%; overflow: hidden; }
   body {
     background: radial-gradient(120% 90% at 50% 30%, #2a1e13 0%, #1a120b 58%, #120d08 100%);
-    font-family: "Songti SC", "STSong", "SimSun", serif;
+    font-family: "LXGW WenKai", "Songti SC", "STSong", "SimSun", serif;
     display: flex; align-items: center; justify-content: center;
     user-select: none; -webkit-user-select: none;
     /* 触屏拖拽视角必需: 否则纵向拖被浏览器当滚动接管, pointer 流被 cancel(横向无滚动空间幸存) */
@@ -108,6 +118,9 @@ PAGE = r'''<!DOCTYPE html>
   #head {
     position: fixed; top: 30px; left: 0; right: 0; text-align: center;
     pointer-events: none;
+    /* 全屏桌面(#desk)加入后,iPad WebKit 的合成序会把无 z-index 的 fixed 层压在
+       #stage(filter/3D 合成上下文)之下 → 标题消失;显式 z-index 拉到场景之上 */
+    z-index: 5;
   }
   #head b {
     display: block; font-size: 26px; letter-spacing: 12px; text-indent: 12px;
@@ -132,8 +145,9 @@ PAGE = r'''<!DOCTYPE html>
     /* 相机 orbit 的 CSS 等价变换(2026-11-06 矩阵推导 + three.js 真值对数):
        书平躺桌面 → 绕相机横移等价于「书在自身平面内转 az,再把整个平面按极角 pol 后仰」,
        即 M_css = R_x(pol)·R_z(az)。CSS 从左到右=外层到内层,故 rotateX 在最左。
-       实测校验(az=31.5°, pol=.86): 如此顶边倾角 18.61°,与 three.js 相机投影 18.62° 逐位吻合;
-       用 rotateY 会得 25.0°(多 6.4°),且 rotateX 需写 pol(49.27°)、不是 90-pol(41°)。
+       实测校验(az=31.5°): 顶边倾角与 three.js 投影吻合,rotateY 会多 6.4°。
+       ⚠ rotateX 必须写「俯角 90°−pol=40.73°」——2026-11-07 用户实拍对比证伪旧结论
+       (旧写法 pol=49.27° 比小书陡 8.5°,俯视感过强;极角≠俯角,极角从竖直轴量起)。
        书的几何中心恒在 stage 中心不动;书缝会横扫(az31.5 时 579→906),
        小书同样如此(884→498),这正是「书不动、视角绕着转」的正确投影。 */
     transform: rotateX(var(--tilt)) rotateZ(var(--yaw));
@@ -232,19 +246,167 @@ PAGE = r'''<!DOCTYPE html>
     width: 100%; height: 100%; object-fit: cover; display: block;
   }
   /* 封面不做悬停放大——书本页（引擎版）也没有这个效果，两处保持一致 */
-  /* 封面扫光(同小书引擎 sheen: 每 5s 斜向扫过一遍, AdditiveBlending≈screen) */
-  .book-cover::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(112deg, transparent 43%, rgba(255,255,255,.3) 50%, transparent 57%);
+  /* 封面扫光(照抄小书引擎 sheen: 每 5s 一轮, 横穿 2.78s + 消失呼吸 2.22s,
+     AdditiveBlending≈screen)。引擎行为: leaves[0].theta < .05 才显示 → 扫光只属于
+     合着的封面态(cur=0 书库总封面), 翻开态完全没有(2026-11-07 用户裁决「直接照抄小书本」,
+     覆盖旧「一道光骑缝横跨双页」定案)。载体是 #pose 直属的单个 .sheen; translateZ(2px)
+     抬到页面上方参与 3D 深度排序(preserve-3d 下被 3D 翻转的 face 上无 transform 的
+     平面会被深度排序吞掉,实测 back face 不渲染) */
+  #pose > .sheen {
+    position: absolute; pointer-events: none; z-index: 50;
+    /* 盒子=封面(album-cover 在书盒左半): 光带只扫封面,不扫到桌面空白(小书同样只扫封面) */
+    left: calc(50% - var(--pw) * .5); top: 50%;
+    width: var(--pw); height: calc(var(--pw) * 4 / 3);
+    margin-top: calc(var(--pw) * -2 / 3);
+    transform: translateZ(2px);
+    /* 参数照抄引擎 sheen 贴图: 暖黄 255,240,200 峰值 .6, 带宽 ~23% 页宽 */
+    background: linear-gradient(112deg, transparent 46%, rgba(255,240,200,.6) 50%, transparent 54%);
     background-size: 250% 100%;
     mix-blend-mode: screen;
-    animation: coverSheen 5s linear infinite;
+    /* duration 7.5s 补偿端点放大(位移 2.25pw): 速度 2.25/4.17 = 0.54pw/s 与引擎观感一致 */
+    animation: coverSheen 7.5s linear infinite;
+  }
+  #pose.open > .sheen { /* 翻开态: 光带横扫整个摊开跨页(2026-11-07 三轮裁决——用户确认翻开态
+     必须有扫光,「范围错」是要修范围不是删功能)。全宽 2pw 盒: 图 250%=5pw, 位移 P125→-25
+     合计 4.5pw, 端点全出画面(中心 -1.25pw / 3.25pw); duration 15s → 横穿段 8.33s,
+     速度 4.5/8.33 = 0.54pw/s 与封面态完全同速 */
+    left: calc(50% - var(--pw)); width: calc(var(--pw) * 2);
+    animation-duration: 15s;
   }
   @keyframes coverSheen {
-    0%   { background-position: 165% 0; }
-    100% { background-position: -65% 0; }
+    /* 引擎真值: offset .9→-.9 + ClampToEdge → 光带横穿(左→右) + 消失呼吸,
+       不是匀速循环(旧版全程位移,横穿占比过高,显得太快 — 2026-11-07 用户实测对比)。
+       端点 125%/-25% 而非 100%/0%: 光带 22° 斜穿盒,带端在盒顶/底缘的水平位置比带中心
+       偏出 盒高×tan22°≈0.32pw,端点须再送出 0.375pw 才完全出画面(静态 pin 实验证实) */
+    0%, 22.2%   { background-position: 125% 0; }
+    77.8%, 100% { background-position: -25% 0; }
   }
-  @media (prefers-reduced-motion: reduce) { .book-cover::after { animation: none; opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { #pose > .sheen { animation: none; opacity: 0; } }
+  /* 桌面: 复刻小书引擎 deskTex() 观感(2026-11-07 用户裁决「跟小书本一样」)。
+     质感对齐实测: 底色 #5E3C26 系整体提亮偏红(小书受台灯实照,均色 ~#6e4a34);
+     板缝小书=世界 1.17 单位一条 ≈ 屏幕近处 300px+ (第一版 96px 太密被否);
+     纤维纹 3px 周期细腻横绸感。整体均匀亮无强暗罩。
+     在 #pose 内与书同平面延伸,拖视角桌面跟书一体转动;translateZ(-1px) 垫书底。
+     inset 负值必须够大: 顶边投影落屏内会被 #stage drop-shadow 描出横贯暗晕;
+     左右 -95%——rotateX 后仰远端投影收窄(近大远小),不够宽则上部两角露黑底 */
+  #desk {
+    position: absolute; inset: -260% -95% -80%;
+    transform: translateZ(-1px);
+    background:
+      /* 屏幕四角 vignette(引擎渲染整帧自带暗角, bottom 实测要再暗 ~20) */
+      radial-gradient(105% 100% at 50% 52%, rgba(20,10,4,0) 45%, rgba(20,10,4,.42) 100%),
+      radial-gradient(62% 46% at 30% 16%, rgba(255,196,106,.1) 0%, rgba(255,196,106,0) 70%),
+      repeating-linear-gradient(0deg, rgba(40,22,12,.12) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(1.5deg, rgba(150,100,60,.1) 0 2px, transparent 2px 7px),
+      repeating-linear-gradient(0deg, rgba(30,16,8,.42) 0 3px, transparent 3px 340px),
+      /* 底色回引擎真值 #5E3C26(94,60,38); 光池梯度按小书实拍取色:
+         书旁中部 (116,76,49)、四角 (88,56,35) — 台灯照亮书区、角落快速衰减 */
+      radial-gradient(100% 42% at 50% 70%, #8a5c38 0%, #754c2e 32%, #5e3c26 58%, #462c16 100%);
+  }
+  /* ---- 桌上道具(小书 deskProps 同款氛围: 丝带书签/铅笔/纸星星/茶杯热气) ----
+     全部 pointer-events:none;贴桌面件与书共面 translateZ(-.9px)(desk 之上书之下),
+     拖视角跟书一体转动;茶杯 rotateX 抵消后仰立起来(translateZ 抬半高使杯底落桌面) */
+  .prop { position: absolute; pointer-events: none; }
+  #ribbon {
+    left: calc(50% - 570px); top: calc(50% - 160px); width: 34px; height: 235px;
+    transform: rotate(24deg) translateZ(-.9px);
+    background: linear-gradient(90deg, #9c302b, #b8423a 45%, #872724);
+    border-radius: 4px; box-shadow: 0 5px 12px rgba(0,0,0,.3);
+  }
+  #ribbon::before {
+    content: ""; position: absolute; bottom: 0; left: 0; width: 100%; height: 20px;
+    background: linear-gradient(90deg, #872724, #9c302b);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 58%, 0 100%);
+  }
+  #pencil {
+    left: calc(50% - 575px); top: calc(50% + 120px); width: 185px; height: 14px;
+    transform: rotate(-28deg) translateZ(-.9px);
+    background: linear-gradient(90deg, #e8a0a8 0 20px, #c9d3dc 20px 28px, #f2c94c 28px 90%, #dcac33);
+    border-radius: 3px 5px 5px 3px; box-shadow: 0 4px 9px rgba(0,0,0,.28);
+  }
+  #pencil::before {
+    content: ""; position: absolute; left: -25px; top: 0; width: 25px; height: 100%;
+    background: linear-gradient(#ecdcbd, #d3ba8a);
+    clip-path: polygon(100% 0, 100% 100%, 0 50%);
+  }
+  #pencil::after {
+    content: ""; position: absolute; left: -7px; top: 38%; width: 8px; height: 24%;
+    background: #4a4a4a; clip-path: polygon(100% 0, 100% 100%, 0 50%);
+  }
+  .star {
+    width: 62px; height: 62px;
+    background: linear-gradient(150deg, #f6dd96, #dcae50);
+    clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  }
+  .star.s1 { left: calc(50% + 400px); top: calc(50% + 150px); transform: rotate(12deg) translateZ(-.9px); }
+  .star.s2 {
+    left: calc(50% + 520px); top: calc(50% + 110px); width: 42px; height: 42px;
+    transform: rotate(-18deg) translateZ(-.9px);
+    background: linear-gradient(150deg, #f0e9d4, #d8cdab);
+  }
+  .star.s3 { left: calc(50% + 465px); top: calc(50% + 245px); width: 52px; height: 52px; transform: rotate(40deg) translateZ(-.9px); }
+  #tea { /* 立式马克杯, 照抄引擎 mug 的屏幕投影(小书实拍实测口径, 并排对比校准):
+    杯径 0.17pw; 杯口椭圆比 0.49(斜投影实测); 杯口椭圆高 .0833pw + 可见侧壁 1.3×椭圆高
+    → 屏幕总高 .192pw。⚠ rotateX(-tilt) 抵消书后仰会把元素竖直压 ×cos(40.7°)=.758 —
+    所有竖直尺寸已预除 .758(总高 .253pw), 压缩后回到目标屏幕口径。
+    rotate(-5deg) = 引擎杯在画面右侧的斜投影倾角(竖直线向消失点收) */
+    left: calc(50% + 430px); top: calc(50% - var(--pw) * .28);
+    width: calc(var(--pw) * .17); height: calc(var(--pw) * .253);
+    transform: translateZ(calc(var(--pw) * .1265)) rotateX(calc(var(--tilt) * -1)) rotate(-5deg); /* 高/2 抬起, 杯底贴桌面 */
+    /* 本体透明; 绘制序: ::before 杯身(下) → 子元素 .handle/.steam → ::after 杯口(上) */
+  }
+  #tea::before { /* 杯身: 圆锥台侧面(下径.075/上径.085 → 底部收窄 3%)+红环带+蓝星排 (下层);
+    顶=杯口椭圆中心线(21.7%)。红环带在贴图 34-44% → 投影 27-35%(紧贴杯口椭圆下缘, 与小书实拍一致);
+    白瓷 F4EBDA 受台灯暖照实测 (229,201,165) — 中央偏左高光(灯在左上), 两侧压暗显圆柱 */
+    content: ""; position: absolute; left: 1.5%; right: 1.5%; top: 21.7%; bottom: 0;
+    border-radius: 8% 8% 24% 24% / 6% 6% 18% 18%;
+    clip-path: polygon(0 0, 100% 0, 97% 100%, 3% 100%);
+    background:
+      radial-gradient(circle, rgba(36,48,94,.85) 0 1.8px, transparent 2.6px),
+      linear-gradient(180deg, transparent 0 26%, rgba(214,116,88,.95) 26% 37%, transparent 37%),
+      /* 圆柱高光竖条(灯在左上→偏左) + 底渐变: 两侧暗带拉开对比才「鼓」 */
+      linear-gradient(90deg, transparent 28%, rgba(255,252,240,.45) 36% 46%, transparent 58%),
+      linear-gradient(90deg, #b7a480, #e6d9ba 20%, #f4e9cc 42%, #efe3c4 60%, #d3c19e 82%, #a89268);
+    background-size: 12.5% 12.5%, 100% 100%, 100% 100%, 100% 100%;
+    background-position: 8% 55%, 0 0, 0 0, 0 0;
+    background-repeat: repeat-x, no-repeat, no-repeat, no-repeat;
+    box-shadow: 0 16px 22px rgba(0,0,0,.42);
+  }
+  #tea::after { /* 杯口椭圆(白瓷沿+茶水液面), 比例 0.49 = 高 .0833pw / 宽 .17pw。
+    液面颜色按小书实拍 (203,146,93) 暖褐金(材质色 8A4A22 被灯光照亮的渲染结果), 不是深褐;
+    白沿收细(引擎杯口白环只有 ~6% 口径宽, 厚了像盖着盖子) */
+    content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 43.4%;
+    background:
+      /* 液面缩到 84% 口径嵌在杯内(前缘留 ~11% 盒高白内壁=深度感, 后缘贴后沿), 中心略上移 */
+      radial-gradient(ellipse 42% 42% at 50% 47%, #dcac74 0%, #cb925d 50%, #a5713f 62%, rgba(165,113,63,0) 63%),
+      /* 杯口沿+内壁: 后沿窄亮白 → 内壁阴影渐亮 → 前沿白; 透明终点必须有(越界延续末色标=涂实色横幅) */
+      radial-gradient(ellipse 50% 50% at 50% 50%, #fff6e2 0 12%, #e3d6b9 45% 80%, #f2e6ca 96%, rgba(242,230,202,0) 100%);
+  }
+  #tea .handle { /* C 形把手: 引擎 Torus(.04,.011,π) 投影宽被 rotation.y=-34° 压缩(×cos34°≈.83)
+    → 外径 .085pw(=杯径 50%, 并排对比实测 0.47 吻合), 环心钉杯身右缘中部。
+    height 同样预除 .758(→.112pw), rotateX 压缩后显示为圆; mask 椭圆跟随盒形, 正好补圆 */
+    position: absolute; left: calc(100% - var(--pw) * .0425); top: calc(var(--pw) * .139);
+    width: calc(var(--pw) * .085); height: calc(var(--pw) * .112);
+    background: conic-gradient(from 0deg, #f4ebda 0 180deg, rgba(244,235,218,0) 180deg);
+    -webkit-mask: radial-gradient(ellipse 50% 50% at 50% 50%, transparent 0 56.5%, #000 57% 99%, transparent 100%);
+    mask: radial-gradient(ellipse 50% 50% at 50% 50%, transparent 0 56.5%, #000 57% 99%, transparent 100%);
+  }
+  #tea .steam { /* 引擎蒸汽: 从杯口上方升 .35pw(屏幕口径), 竖直尺寸预除 .758 补 rotateX 压缩 */
+    position: absolute; left: 50%; top: calc(var(--pw) * -.58);
+    width: calc(var(--pw) * .1); height: calc(var(--pw) * .53); pointer-events: none;
+  }
+  #tea .steam::before, #tea .steam::after {
+    content: ""; position: absolute; bottom: 0; width: 30%; height: 78%; border-radius: 50%;
+    background: rgba(255,250,240,.38); filter: blur(5px);
+    animation: steamUp 3.4s ease-in-out infinite;
+  }
+  #tea .steam::after { left: 56%; height: 60%; animation-delay: 1.5s; }
+  @keyframes steamUp {
+    0%   { transform: translateY(16px) scaleX(.75); opacity: 0; }
+    35%  { opacity: .8; }
+    100% { transform: translateY(-46px) scaleX(1.2); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { #tea .steam::before, #tea .steam::after { animation: none; opacity: 0; } }
   /* ---- 封底 ---- */
   .album-back-face {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
@@ -287,6 +449,7 @@ PAGE = r'''<!DOCTYPE html>
   #seal {
     position: fixed; right: 24px; bottom: 20px; font-size: 11px; letter-spacing: 3px;
     color: #6e5c44; pointer-events: none; font-family: "PingFang SC", sans-serif;
+    z-index: 5;   /* 同 #head: 全屏桌面后须显式压在 #stage 之上 */
   }
   #bootFade {
     position: fixed; inset: 0; z-index: 300; background: #120d08;
@@ -304,7 +467,7 @@ PAGE = r'''<!DOCTYPE html>
 </head>
 <body>
 <div id="head"><b>立体书房</b><small>藏 书 目 录 · 单 击 翻 页 · 双 击 开 书</small></div>
-<div id="stage"><div id="pose"><div id="book"></div></div></div>
+<div id="stage"><div id="pose"><i id="desk"></i><i id="ribbon" class="prop"></i><i id="pencil" class="prop"></i><i class="prop star s1"></i><i class="prop star s2"></i><i class="prop star s3"></i><div id="tea" class="prop"><i class="steam"></i><i class="handle"></i></div><i class="sheen"></i><div id="book"></div></div></div>
 <div class="navbar">
   <button class="nav" id="prev">‹</button>
   <div id="dots"></div>
@@ -534,6 +697,7 @@ function go(n) {
   const keep = [cur - 1, cur].filter(function (i) { return i >= 0 && i < N; });
   moving.classList.add('turning');
   cur = n;
+  pose.classList.toggle('open', cur > 0);
   render(keep);
   setTimeout(function () {
     moving.classList.remove('turning');
@@ -616,6 +780,7 @@ addEventListener('pointerup', function (e) {
   if (dragged) setTimeout(function () { dragged = false; }, 60);
 });
 // 每帧惯性逼近(同引擎 cam.az += (azT-az)*k)
+pose.classList.toggle('open', cur > 0);
 let posePrev = performance.now();
 (function poseLoop(now) {
   now = now || performance.now();
@@ -626,8 +791,8 @@ let posePrev = performance.now();
     yawC += (yawT - yawC) * k;
     polC += (polT - polC) * k;
     pose.style.setProperty('--yaw', (yawC * 57.2958).toFixed(3) + 'deg');
-    // rotateX 角 = 极角 pol 本身(小书 pol=.86rad=49.27°),不是 90-pol
-    pose.style.setProperty('--tilt', (polC * 57.2958).toFixed(3) + 'deg');
+    // rotateX 角 = 俯角 = π/2 − 极角(小书 pol=.86 → 俯角 40.73°;直接写极角会陡 8.5°,2026-11-07 实拍对比证伪旧推导)
+    pose.style.setProperty('--tilt', ((1.5708 - polC) * 57.2958).toFixed(3) + 'deg');
   }
   requestAnimationFrame(poseLoop);
 })();
@@ -647,7 +812,7 @@ book.addEventListener('click', function (e) {
     clearTimeout(clickTimer);
     clickTimer = null;
     let bi = -1;                       // 双击处对应的 BOOKS 下标
-    if (right) { if (cur >= 1 && cur <= N - 2) bi = cur; }
+    if (right) { if (cur >= 1 && cur <= N - 2) bi = 2 * cur - 1; }
     else if (cur >= 1) { const L = 2 * (cur - 1); if (L < BOOKS.length) bi = L; }
     if (bi >= 0) enterBook(bi);
     return;
@@ -659,6 +824,14 @@ book.addEventListener('click', function (e) {
 });
 
 render();
+
+// 从书里返回时浏览器可能走 bfcache(Safari 很激进):页面恢复进书那一刻的快照,
+// #fade 的黑场 class 还盖在上面 → 书房整屏黑住点不了("回不到书库")。
+// 返回/恢复时无条件清一次黑场并复位双击锁(普通 reload 本来就是干净状态,清了也无害)
+addEventListener('pageshow', function () {
+  entered = false;
+  document.getElementById('fade').classList.remove('on');
+});
 
 // 开场黑场渐显(与书页面进出场的暗转衔接)
 var bootFade = document.getElementById('bootFade');
