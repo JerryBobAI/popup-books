@@ -8,7 +8,8 @@
    "volume": 55,
    "fish_voice": "8bb365e120ac4391981f12bcad38ffab",
    "why": "鲍师傅（用户定案），旁白讲故事",
-   "note": "备选：鲍师傅2/鲍师傅3"
+   "note": "备选：鲍师傅2/鲍师傅3",
+   "voxcpm_voice": "bsf"
   },
   "呱呱": {
    "voice": "longpaopao_v3",
@@ -17,7 +18,8 @@
    "volume": 60,
    "fish_voice": "c837652e3eb94c1faf510b16ad3fb408",
    "why": "安安（用户定案），演自信小青蛙",
-   "note": "备选：JerryBob"
+   "note": "备选：JerryBob",
+   "voxcpm_voice": "anna"
   },
   "啾啾": {
    "voice": "longhuhu_v3",
@@ -26,7 +28,8 @@
    "volume": 60,
    "fish_voice": "f8ed086f576849a6b9fc26e3cac23942",
    "why": "Cindy 讲故事（安安让给呱呱后顺移），清亮女声演热心小鸟",
-   "note": "备选：安安（与呱呱撞声不用）"
+   "note": "备选：安安（与呱呱撞声不用）",
+   "voxcpm_voice": "cindy"
   },
   "慢慢": {
    "voice": "longling_v3",
