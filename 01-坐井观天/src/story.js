@@ -10,9 +10,9 @@
       text: ['呱呱天天躺在荷叶床上，看着头顶的天。', '井底安静又舒服，蜗牛慢慢就住在旁边。', '天嘛，就是圆圆的一小块，他再熟悉不过了。'] },
     { title: '头顶的天', tab: '', dial: '点按井口的圆盘 ↻', hint: '点点井口的圆盘，看看天有多大 · 再点点呱呱',
       text: ['这一天，呱呱又抬起头看天。', '可是井口的圆盘一转——', '白云、飞鸟、太阳，原来天上有这么多东西。'] },
-    { title: '小鸟来做客', tab: '来做客', hint: '点点啾啾，听她说说天上的事 · 点点小花和羽毛',
+    { title: '小鸟来做客', tab: '来做客', hint: '拉动纸舌头，请啾啾来做客 · 点点小花和羽毛',
       text: ['正说着，一只蓝色小鸟落在了井沿上。', '她叫啾啾，从天的那边飞来，见多识广。', '呱呱歪着脑袋，怎么也不肯信。'] },
-    { title: '谁说得对', tab: '迟疑', hint: '点点呱呱，听听他怎么说 · 再点点看他变脸 · 点点慢慢',
+    { title: '谁说得对', tab: '迟疑', hint: '点点呱呱，听听他怎么说 · 拉拉纸舌头看他变脸 · 点点慢慢',
       text: ['呱呱挺起胸脯，把话说得响响亮亮。', '话说得响亮，呱呱却忽然停住了。', '蜗牛慢慢说：出去看一看，才知道呀。'] },
     { title: '小鸟飞走了', tab: '飞走', hint: '拉动纸舌头送啾啾回家 · 看月亮升上井口 · 找找萤火虫',
       text: ['啾啾展开翅膀，一下子飞进了天里。', '月亮升上井口，呱呱还在想呀想。', '小朋友，你愿意告诉呱呱答案吗？']
@@ -30,6 +30,11 @@
     bird: { f: 950, type: 'square', lp: 2600, gap: .06, vol: .05 },
     snail: { f: 260, type: 'triangle', lp: 1100, spread: .15, gap: .16, vol: .05 }
   };
+
+  /* 圆盘对位纪律：与画进 canvas 的 ring 圆窗对位的 Bk 层圆盘（dial/dusk/night），
+     dz 必须保持贴面值（.002 级）。dz 浮起沿 panel 法线，浮起视差随窗口宽高比/相机 fit
+     变化（窄窗放大到几十 px），固定补偿救不了 —— 曾经 +110/55 补偿在宽窗下看似收敛，
+     窄窗全歪。立牌类（Fr 层青蛙等）无对位需求，dz 浮起保留立体感。 */
 
   /* ---------------- printed pages + cover ---------------- */
   function flowerDot(g, x, y, r, col, eye = '#F2C14E') { g.fillStyle = col; for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, r * .8, 0, 7); g.fill(); } g.fillStyle = eye; g.beginPath(); g.arc(x, y, r * .6, 0, 7); g.fill(); }
@@ -221,8 +226,8 @@
       const [Bk, Md, Fr] = sp.layers, an = A.an, fw = Fr.cw, fh = Fr.ch;
       sp.taps = [];
       const dH = an.dialR * 2.05, bH = an.dialFull;
-      sp.dialSmall = piece(Bk, 'dialSmall', an.dial[0], an.dial[1] + an.dialR * .06, dH, { ax: .5, ay: .5, dz: .012, rim: 5 });
-      sp.dialBig = piece(Bk, 'dialBig', an.dial[0], an.dial[1] + an.dialR * .06, bH, { ax: .5, ay: .5, dz: .013, rim: 5 });
+      sp.dialSmall = piece(Bk, 'dialSmall', an.dial[0], an.dial[1] + an.dialR * .06, dH, { ax: .5, ay: .5, dz: .002, rim: 5 });
+      sp.dialBig = piece(Bk, 'dialBig', an.dial[0], an.dial[1] + an.dialR * .06, bH, { ax: .5, ay: .5, dz: .0025, rim: 5 });
       sp.dialBig.scale.setScalar(.001);
       sp.frogUp = piece(Fr, 'frogUp', an.frog[0], an.frog[1], fh * .62, { dz: .014 });
       motes(sp, Md, 2, [0xFFE2A0, 0xD8ECF8], { y0: .3, yh: .5 });
@@ -280,6 +285,7 @@
       );
       const rimHot = hotspot(Fr, fw * .8, an.rimY - fh * .06, fw * .24, fh * .16);
       sp.taps.push({ m: rimHot, act: arrive });
+      sp.onPull = on => { if (on) arrive(); };   // 拉纸舌头（来做客）：啾啾弹跳登场
       sp.popT = -1; sp.hop2 = 0; sp.sway = 0; sp.drift = -1;
       sp.update = (dt, t) => {
         if (sp.popT >= 0) {
@@ -321,6 +327,7 @@
         { m: sp.frogHm, say: ['咦……真的吗？', '天……到底有多大呢？', '要不……我去看一看？'], snd: 'frog', act: flip },
         { m: sp.snail, say: ['要不……你去看一看？', '外面的事，得出去才知道。', '我背上的壳，就是我的家。'], snd: 'snail', act: () => { sp.stretch = 1.2; } }
       );
+      sp.onPull = on => { if ((on && sp.mode === 0) || (!on && sp.mode === 1)) flip(); };   // 拉纸舌头（迟疑）：拉出变迟疑，推回变自信
       sp.stretch = 0;
       sp.update = (dt, t) => {
         sp.k = U.clamp(sp.k + (sp.mode ? dt : -dt) / .3, 0, 1);
@@ -336,8 +343,8 @@
       const [Bk, Md, Fr] = sp.layers, an = A.an, fw = Fr.cw, fh = Fr.ch;
       sp.taps = [];
       const wH = an.winR * 2.05;
-      sp.dusk = piece(Bk, 'dusk', an.win[0], an.win[1] + an.winR * .06, wH, { ax: .5, ay: .5, dz: .012, rim: 5 });
-      sp.night = piece(Bk, 'night', an.win[0], an.win[1] + an.winR * .06, wH, { ax: .5, ay: .5, dz: .013, rim: 5 });
+      sp.dusk = piece(Bk, 'dusk', an.win[0], an.win[1] + an.winR * .06, wH, { ax: .5, ay: .5, dz: .002, rim: 5 });
+      sp.night = piece(Bk, 'night', an.win[0], an.win[1] + an.winR * .06, wH, { ax: .5, ay: .5, dz: .0025, rim: 5 });
       sp.night.scale.setScalar(.001);
       sp.birdOut = piece(Fr, 'birdOut', an.bird[0], an.bird[1], fh * .34, { ax: .5, ay: .5, dz: .015 });
       sp.frogMoon = piece(Fr, 'frogMoon', an.frog[0], an.frog[1], fh * .56, { dz: .012 });
