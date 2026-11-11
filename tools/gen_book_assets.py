@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按《书名》_立体书_提示词.md 批量生成素材图(am-image-gen + 画风参考图)。
+"""按《书名》_立体书_提示词.md 批量生成素材图(am-image + 画风参考图)。
 
   python3 tools/gen_book_assets.py --book 达芬奇手稿 [--only S1_ 00_] [--dry]
 
@@ -9,7 +9,7 @@
 """
 import argparse, json, pathlib, re, subprocess, sys, time
 
-GEN = pathlib.Path.home() / 'Skills/am-image-gen/scripts/generate.py'
+GEN = pathlib.Path.home() / 'Skills/am-image/scripts/generate.py'
 PY = '/opt/homebrew/bin/python3.14'
 
 # 画风锚:坐井观天是同画风成品,一张大场景 + 一张小道具
