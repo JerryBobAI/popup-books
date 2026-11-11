@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按《书名》_立体书_提示词.md 批量生成素材图(ahm-gen-image + 画风参考图)。
+"""按《书名》_立体书_提示词.md 批量生成素材图(am-image-gen + 画风参考图)。
 
   python3 tools/gen_book_assets.py --book 达芬奇手稿 [--only S1_ 00_] [--dry]
 
@@ -9,7 +9,7 @@
 """
 import argparse, json, pathlib, re, subprocess, sys, time
 
-GEN = pathlib.Path.home() / '.claude/skills/ahm-gen-image/scripts/generate.py'
+GEN = pathlib.Path.home() / 'Skills/am-image-gen/scripts/generate.py'
 PY = '/opt/homebrew/bin/python3.14'
 
 # 画风锚:坐井观天是同画风成品,一张大场景 + 一张小道具
@@ -49,7 +49,7 @@ def main():
     ap.add_argument('--only', nargs='*', help='只生成文件名以这些前缀开头的')
     ap.add_argument('--dry', action='store_true')
     ap.add_argument('--model', default='gpt-image-2',
-                    help='生图模型（moderation_blocked 时按分流换线：无脸图 qwen-image-2.1-turbo / 露脸 gemini-3.1-flash-image）')
+                    help='生图模型（moderation_blocked 时按分流换线：无脸图 qwen-image-3.0 / 露脸 gemini-3.1-flash-image-preview）')
     args = ap.parse_args()
 
     book = pathlib.Path(args.root) / args.book
@@ -94,6 +94,8 @@ def main():
             if f'加{name}' in note and (out / f'00_{name}_参考.png').exists():
                 refs.insert(0, out / f'00_{name}_参考.png')
         refs = refs[:4]
+        if 'qwen' in args.model:
+            refs = refs[:3]                              # qwen 系参考图上限 3 张
 
         cmd = [PY, str(GEN), prompt, '--model', args.model,
                '--aspect-ratio', ratio, '--out', str(out)]
@@ -103,11 +105,11 @@ def main():
             print(f'[{stem}] {ratio} refs={[r.name for r in refs]}')
             continue
 
-        before = {p.name for p in out.glob('ahm-*.png')}
+        before = {p.name for p in out.glob('am-*')}
         print(f'[{stem}] 生成中… refs={[r.name for r in refs]}', flush=True)
         t0 = time.time()
         r = subprocess.run(cmd, capture_output=True, text=True)
-        new = [p for p in out.glob('ahm-*.png') if p.name not in before]
+        new = [p for p in out.glob('am-*') if p.name not in before]
         if r.returncode != 0 or not new:
             print(f'  ✗ 失败 {r.stdout[-300:]} {r.stderr[-300:]}')
             failed.append(stem)
