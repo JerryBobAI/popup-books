@@ -71,7 +71,7 @@ python3 tools/check_audio.py        # 期望末行「声音自检通过」
 
 ## 大件不在仓库里
 
-渲染产物体积大且可重生成，留在 `~/Downloads/立体书/` 原处：
+渲染产物体积大且可重生成，留在 `~/Workspace/Multimedia/Video/popup-books/` 原处：
 
 | 目录 | 内容 | 体积 |
 |---|---|---|

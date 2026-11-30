@@ -17,6 +17,24 @@ W, H = 900, 1200
 WENKAI = pathlib.Path(__file__).resolve().parent / 'fonts' / 'LXGWWenKai-Regular.ttf'
 SONG = str(WENKAI) if WENKAI.exists() else '/System/Library/Fonts/Supplemental/Songti.ttc'
 TITLE_FACE = 0 if WENKAI.exists() else 4  # Songti.ttc 的 bold 在 index 4; 文楷 ttf 单 face
+# 文楷子集缺字形(「筝」「脊」实锤: bbox 高为 0, 画出来是空白)的字符逐字回落系统宋体
+SONG_FULL = '/System/Library/Fonts/Supplemental/Songti.ttc'
+_FB = {}
+
+def _fallback(f):
+    key = round(f.size)
+    if key not in _FB:
+        _FB[key] = ImageFont.truetype(SONG_FULL, key, index=0)
+    return _FB[key]
+
+def draw_cjk(d, xy, s, f, fill):
+    """逐字绘制; 主字体缺字形的字换系统宋体, 其余仍走主字体(文楷)
+    缺字形判定用 getmask 高度(getbbox 对空字形返回 (0,基线,宽,基线), bbox[3]>0 会骗过判定)"""
+    x, y = xy
+    for ch in s:
+        use = f if f.getmask(ch).size[1] > 0 else _fallback(f)
+        d.text((x, y), ch, font=use, fill=fill)
+        x += use.getlength(ch)
 
 def sample_bg(shot):
     """从旧网页版截图取封面底色(圆窗外左上区域均值);按图自身尺寸取样,任意大小的图都不越界"""
@@ -121,14 +139,14 @@ def make(title, cover_png, shot, out, bg_scale, sub='一本会站起来的纸艺
     tx = (W - tw) // 2 - bbox[0]
     ty = int(H * 0.105)
     # 字阴影(压凹感)
-    d.text((tx+2, ty+3), title, font=f_title, fill=tuple(int(c*0.55) for c in dark))
-    d.text((tx, ty), title, font=f_title, fill=gold)
+    draw_cjk(d, (tx+2, ty+3), title, f_title, tuple(int(c*0.55) for c in dark))
+    draw_cjk(d, (tx, ty), title, f_title, gold)
 
     # 副题(用书名字形实测底缘 bbox[3] 定位,别用字号估算——宋体下缘更深会重叠)
     f_sub = font(SONG, 26)
     bb = d.textbbox((0, 0), sub, font=f_sub)
     sw = bb[2] - bb[0]
-    d.text(((W - sw)//2 - bb[0], ty + bbox[3] + 20), sub, font=f_sub, fill=gold_soft)
+    draw_cjk(d, ((W - sw)//2 - bb[0], ty + bbox[3] + 20), sub, f_sub, gold_soft)
 
     # 圆窗:米白底圈 + 主画 + 金描边
     ring_r = int(W * 0.335)
@@ -142,7 +160,7 @@ def make(title, cover_png, shot, out, bg_scale, sub='一本会站起来的纸艺
     # 尾语(翻开它/转一圈)
     f_tip = font(SONG, 30)
     bb = d.textbbox((0, 0), tip, font=f_tip)
-    d.text(((W-(bb[2]-bb[0]))//2 - bb[0], int(H*0.865)), tip, font=f_tip, fill=gold)
+    draw_cjk(d, ((W-(bb[2]-bb[0]))//2 - bb[0], int(H*0.865)), tip, f_tip, gold)
 
     im.save(out, 'JPEG', quality=88)
     print('合成', title, '->', out, '底色', base)

@@ -19,7 +19,7 @@ THREE_JS = pathlib.Path.home() / '.popup-studio' / 'node_modules' / 'three' / 'b
 # 固定顺序的老书放这里；新书自动按完成时间追加在后面，不用改脚本。
 # 2026-11-06 起 ORDER 补全全部在架书（发布序）——mtime 排序会因 rebuild 刷乱
 # 顺序（三本老书一起 rebuild 后新书区顺序反转过一次），不再依赖。
-ORDER = ['坐井观天', '日月潭的一天', '达芬奇的手稿', '望庐山瀑布', '日月潭的一天·旋转木马']
+ORDER = ['坐井观天', '日月潭的一天', '达芬奇的手稿', '望庐山瀑布', '日月潭的一天·旋转木马', '纸船和风筝']
 
 
 def page_count(d):
@@ -43,13 +43,14 @@ def discover():
         htmls = [p for p in d.glob('*.html') if p.stem != 'index']
         dist = d / 'dist'
         if not htmls and dist.is_dir():
-            # 引擎版书(旋转木马等):发布件在 dist/,书房上架离线版(排除渲染用 film 与走 CDN 的 carousel)
-            htmls = [p for p in dist.glob('*.html') if p.stem not in ('film', 'carousel')]
+            # 引擎版书(旋转木马等):发布件在 dist/,书房上架离线版(排除渲染用 film、走 CDN 的 carousel 与 build/dev 中间件)
+            htmls = [p for p in dist.glob('*.html') if p.stem not in ('film', 'carousel', 'book', 'dev')]
         if len(htmls) != 1:
             continue
         h = htmls[0]
         n = page_count(d)
-        car = h.parent.name == 'dist'
+        # 旋转木马版按书名判定; 不能按"html 在 dist"判定(引擎版新书 dist 上架会被误标成旋转木马)
+        car = '旋转木马' in h.stem
         out.append({
             'title': h.stem.replace('_', '·'),
             'sub': '旋转木马立体书 · 绕着书脊转一圈' if car else '一本会站起来的纸艺立体书 · %s 个跨页' % (n or 5),
@@ -374,6 +375,18 @@ PAGE = r'''<!DOCTYPE html>
     background: rgba(232,217,189,.22); margin: 0 7px; transition: background .25s;
   }
   #dots i.on { background: rgba(232,217,189,.75); }
+  /* 被琴房(ghibli-ride 书房覆盖层)装进 iframe 时才出现的退出按钮:
+     postMessage 通知父页面收起覆盖层。独立打开时 hidden 永远不解除。 */
+  #exit-embed {
+    position: fixed; top: 14px; right: 14px; z-index: 60;
+    padding: 8px 14px; border-radius: 10px;
+    background: rgba(18, 12, 7, .55); border: 1px solid rgba(232,217,189,.22);
+    color: #e2d3b4; font-size: 13px; letter-spacing: 2px; cursor: pointer;
+    transition: background .2s;
+    font-family: "LXGW WenKai", "Kaiti SC", "STKaiti", serif;
+  }
+  #exit-embed:hover { background: rgba(40, 28, 16, .75); }
+  #exit-embed[hidden] { display: none; }
   /* 进出书转场 = 纯淡入淡出:大书渐暗(#fade),书页面黑场渐显(#fsbFade);返回反之 */
   #fade { position: fixed; inset: 0; background: #120d08; opacity: 0; pointer-events: none; z-index: 190; transition: opacity .45s ease; }
   #fade.on { opacity: 1; }
@@ -410,6 +423,7 @@ PAGE = r'''<!DOCTYPE html>
     <svg id="ico-mute" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
 </div>
+<button id="exit-embed" type="button" hidden>✕ 回到琴房</button>
 <div id="fade"></div>
 <div id="seal">藏书 · 立体书室</div>
 <div id="bootFade"></div>
@@ -663,6 +677,16 @@ addEventListener('touchend', function (e) {
   if (dx > 40) go(cur - 1);
   tx = null;
 }, { passive: true });
+
+// ---- 嵌在琴房里(ghibli-ride 的 iframe 覆盖层)时,右上角给一颗「回到琴房」----
+// 退出走 postMessage 让父页面收覆盖层:本页不感知宿主是谁,独立打开时行为不变。
+if (window.parent !== window) {
+  const exitBtn = document.getElementById('exit-embed');
+  exitBtn.hidden = false;
+  exitBtn.addEventListener('click', function () {
+    parent.postMessage('popup-books:exit', '*');
+  });
+}
 
 // ---- 双击封面 → 纯淡出(黑场) → 进入,书页面黑场渐显 ----
 let entered = false;

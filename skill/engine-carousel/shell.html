@@ -1,3 +1,5 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
 <title>{{TITLE}} · 旋转木马立体书</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
@@ -1819,10 +1821,13 @@ const Toy = {
     document.addEventListener('keydown', e => { if (e.key === 'ArrowRight') UI.next.click(); if (e.key === 'ArrowLeft') UI.prev.click(); if (e.key === ' ') { e.preventDefault(); UI.act.click(); } });
     const mb = q('#mute'), paintMute = () => { mb.setAttribute('aria-pressed', SFX.muted ? 'true' : 'false'); q('#ico-snd').toggleAttribute('hidden', SFX.muted); q('#ico-mute').toggleAttribute('hidden', !SFX.muted); };
     mb.addEventListener('click', () => { SFX.init(); SFX.setMuted(!SFX.muted); paintMute(); }); paintMute();
-    const sb = q('#shelf');   // 回书库:仅位于书库目录树内且非渲染模式才显示
-    if (sb) {
-      const seg = decodeURIComponent(location.pathname).split('/').filter(Boolean), si = seg.lastIndexOf('popup-books');
-      if (!window.FILM_MODE && si >= 0) { sb.hidden = false; sb.addEventListener('click', () => { location.href = '../'.repeat(seg.length - si - 2) + 'index.html'; }); }
+    const sb = q('#shelf');   // 回书库: 非渲染模式就显示; 跳转层数按锚点算(dist/popup-books 段), 兼容书库根直挂域名的布局
+    if (sb && !window.FILM_MODE) {
+      const seg = decodeURIComponent(location.pathname).split('/').filter(Boolean);
+      const di = seg.lastIndexOf('dist'), si = seg.lastIndexOf('popup-books');
+      const up = di >= 0 ? seg.length - di : (si >= 0 ? seg.length - si - 2 : seg.length - 1);
+      sb.hidden = false;
+      sb.addEventListener('click', () => { location.href = '../'.repeat(up) + 'index.html'; });
     }
   }
   const q = s => document.querySelector(s);

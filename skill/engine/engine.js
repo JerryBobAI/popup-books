@@ -1039,10 +1039,13 @@
     prevBtn.addEventListener('click', () => { stopDemo(); turn(-1); }); nextBtn.addEventListener('click', () => { stopDemo(); turn(1); });
     document.addEventListener('keydown', e => { if (e.key === 'ArrowRight') { stopDemo(); turn(1); } if (e.key === 'ArrowLeft') { stopDemo(); turn(-1); } });
     Demo.btn = document.getElementById('demo'); Demo.btn.addEventListener('click', () => Demo.on ? stopDemo() : runDemo()); paintDemo();
-    const shelfBtn = document.getElementById('shelf');   // 回书库:仅位于书库目录树内且非渲染模式才显示
-    if (shelfBtn) {
-      const seg = decodeURIComponent(location.pathname).split('/').filter(Boolean), si = seg.lastIndexOf('popup-books');
-      if (!window.FILM_MODE && si >= 0) { shelfBtn.hidden = false; shelfBtn.addEventListener('click', () => { location.href = '../'.repeat(seg.length - si - 2) + 'index.html'; }); }
+    const shelfBtn = document.getElementById('shelf');   // 回书库: 非渲染模式就显示; 跳转层数按锚点算(dist/popup-books 段), 兼容书库根直挂域名的布局
+    if (shelfBtn && !window.FILM_MODE) {
+      const seg = decodeURIComponent(location.pathname).split('/').filter(Boolean);
+      const di = seg.lastIndexOf('dist'), si = seg.lastIndexOf('popup-books');
+      const up = di >= 0 ? seg.length - di : (si >= 0 ? seg.length - si - 2 : seg.length - 1);
+      shelfBtn.hidden = false;
+      shelfBtn.addEventListener('click', () => { location.href = '../'.repeat(up) + 'index.html'; });
     }
     starEl = document.getElementById('stars'); paintStars(false);
     if (BOOK.starName) { starEl.title = `每页都藏着一颗${BOOK.starName}`; starEl.setAttribute('aria-label', `找到的${BOOK.starName}`); }
