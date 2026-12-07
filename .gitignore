@@ -18,3 +18,8 @@
 .DS_Store
 __pycache__/
 *.pyc
+
+# 产物不入库（2026-12-07 瘦身）：source.tar.gz 是防丢快照（git 历史本身即快照）；
+# 书根自包含 html 是 dist 同源产物——线上入口由 R2 供给，磁盘副本仅本地预览用
+source.tar.gz
+/0*/*.html
