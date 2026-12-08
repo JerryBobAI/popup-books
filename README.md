@@ -3,6 +3,7 @@
 纸艺立体书的网页版书架 + 翻页式藏书目录册 `index.html`（现藏 5 本：坐井观天 / 日月潭的一天 / 日月潭旋转木马 / 达芬奇手稿 / 望庐山瀑布）。
 
 打开 `index.html` 即是书房首页：左右两本合着的书，单击翻页、双击开书。
+在线玩：[onemac.fun/study/popup-books/](https://onemac.fun/study/popup-books/) ｜ 档案页：[onemac.fun/works/popup-books/](https://onemac.fun/works/popup-books/)
 
 ## 目录
 
